@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1f2a27">
+  <title>РеКва · два экрана</title>
+  <link rel="icon" type="image/png" href="rekva-logo.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="split-page">
+  <header class="split-head">
+    <div class="brand">
+      <img src="rekva-logo.png" alt="" width="34" height="34">
+      <strong>РеКва</strong>
+    </div>
+    <p class="split-lead" id="splitLead">Заказчик и бригадир — каждый на своём телефоне. Действие одной стороны сразу видно другой.</p>
+    <div class="split-actions">
+      <a class="strip-btn" id="modeTwo" href="split.html">Два экрана</a>
+      <a class="strip-btn" id="modeCustomer" href="split.html?one=customer">Телефон заказчика</a>
+      <a class="strip-btn" id="modeBrigade" href="split.html?one=brigade">Телефон бригадира</a>
+      <button class="strip-btn danger" id="splitReset">Сбросить демо</button>
+      <a class="strip-btn" id="backLink" href="index.html">К обычному виду</a>
+    </div>
+  </header>
+
+  <main class="split" id="split">
+    <figure class="phone" data-role="customer">
+      <figcaption>Заказчик</figcaption>
+      <div class="phone-body"><iframe title="Экран заказчика" id="frameCustomer"></iframe></div>
+    </figure>
+    <figure class="phone" data-role="brigade">
+      <figcaption>Бригадир</figcaption>
+      <div class="phone-body"><iframe title="Экран бригадира" id="frameBrigade"></iframe></div>
+    </figure>
+  </main>
+
+  <p class="split-note">Прототип: оба экрана работают в одном браузере и читают один объект. В продукте у каждой стороны свой вход.</p>
+
+  <script>
+    (function () {
+      "use strict";
+      var params = new URLSearchParams(location.search);
+      var ab = params.get("ab");
+      var one = params.get("one");
+      var q = "embed=1" + (ab ? "&ab=" + encodeURIComponent(ab) : "");
+      var frames = { customer: document.getElementById("frameCustomer"), brigade: document.getElementById("frameBrigade") };
+      var suffix = ab ? "ab=" + encodeURIComponent(ab) : "";
+
+      ["customer", "brigade"].forEach(function (r) {
+        var fig = document.querySelector('.phone[data-role="' + r + '"]');
+        if (one && one !== r) { fig.hidden = true; return; }
+        frames[r].src = "index.html?" + q + "&role=" + r;
+      });
+      if (one) {
+        document.body.classList.add("one");
+        document.getElementById("splitLead").textContent = one === "brigade"
+          ? "Так прототип выглядит на телефоне бригадира."
+          : "Так прототип выглядит на телефоне заказчика.";
+      }
+      document.getElementById(one === "customer" ? "modeCustomer" : one === "brigade" ? "modeBrigade" : "modeTwo").classList.add("active");
+      document.getElementById("modeTwo").href = "split.html" + (suffix ? "?" + suffix : "");
+      document.getElementById("modeCustomer").href = "split.html?one=customer" + (suffix ? "&" + suffix : "");
+      document.getElementById("modeBrigade").href = "split.html?one=brigade" + (suffix ? "&" + suffix : "");
+      document.getElementById("backLink").href = "index.html" + (suffix ? "?" + suffix : "");
+
+      document.getElementById("splitReset").addEventListener("click", function () {
+        try { localStorage.removeItem("rekva_state_v1"); } catch (e) { /* без хранилища просто перезагрузим экраны */ }
+        Object.keys(frames).forEach(function (r) {
+          if (frames[r].src) frames[r].contentWindow.location.reload();
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

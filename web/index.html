@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1f2a27">
+  <title>РеКва · прототип</title>
+  <link rel="icon" type="image/png" href="rekva-logo.png">
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="demo-strip">
+    <span class="demo-tag">Прототип · команда 102</span>
+    <div class="role-switch" role="group" aria-label="Роль">
+      <span class="strip-label">Смотрю как:</span>
+      <button data-role="customer" class="role-btn">Заказчик</button>
+      <button data-role="brigade" class="role-btn">Бригадир</button>
+    </div>
+    <button id="stripToggle" class="strip-btn strip-toggle" aria-expanded="false">Меню прототипа</button>
+    <label class="obj-pick"><span class="strip-label">Объект</span>
+      <select id="objectSelect"></select>
+    </label>
+    <button id="newObjectBtn" class="strip-btn">+ Новый объект по анкете</button>
+    <a id="splitBtn" class="strip-btn" href="split.html">Два экрана</a>
+    <a id="phoneBtn" class="strip-btn" href="split.html?one=customer">Как на телефоне</a>
+    <button id="guideBtn" class="strip-btn">Показать сценарий</button>
+    <button id="testBtn" class="strip-btn">Проверка с заказчиком</button>
+    <button id="resetBtn" class="strip-btn danger">Сбросить демо</button>
+  </div>
+
+  <header class="app-head">
+    <div class="app-head-in">
+      <div class="head-row">
+        <div class="brand">
+          <img src="rekva-logo.png" alt="" width="34" height="34">
+          <strong>РеКва</strong>
+        </div>
+        <div class="who" id="who"></div>
+      </div>
+      <nav class="tabs" id="tabs" aria-label="Разделы">
+        <button data-tab="status"><span class="ico" data-ico="home"></span>Статус</button>
+        <button data-tab="estimate"><span class="ico" data-ico="list"></span>Смета по блокам</button>
+        <button data-tab="changes"><span class="ico" data-ico="swap"></span>Изменения</button>
+        <button data-tab="blocks"><span class="ico" data-ico="camera"></span>Закрытие блока</button>
+        <button data-tab="variants"><span class="ico" data-ico="spark"></span>Варианты</button>
+        <button data-tab="metrics"><span class="ico" data-ico="chart"></span>Показатели</button>
+        <button data-tab="log"><span class="ico" data-ico="book"></span>Журнал</button>
+        <button data-tab="questionnaire"><span class="ico" data-ico="form"></span>Анкета</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="view"></main>
+
+  <footer class="foot">
+    Прототип: данные хранятся только в этом браузере, оплата и облачное хранение фото имитируются.
+    Суммы демо-объекта условные.
+  </footer>
+
+  <nav class="bottom-nav" id="bottomNav" aria-label="Разделы">
+    <button data-tab="status"><span class="ico" data-ico="home"></span><span>Статус</span></button>
+    <button data-tab="estimate"><span class="ico" data-ico="list"></span><span>Смета</span></button>
+    <button data-tab="changes"><span class="ico" data-ico="swap"></span><span>Изменения</span><i class="dot" id="navDot" hidden></i></button>
+    <button data-tab="blocks"><span class="ico" data-ico="camera"></span><span>Блоки</span></button>
+    <button data-tab="more"><span class="ico" data-ico="more"></span><span>Ещё</span></button>
+  </nav>
+
+  <div id="toast" class="toast" hidden></div>
+  <div id="modal" class="modal" hidden></div>
+  <aside id="guide" class="guide" hidden aria-label="Сценарий показа"></aside>
+  <aside id="testbar" class="testbar" hidden aria-label="Проверка с заказчиком"></aside>
+
+  <script src="../data/demo_object.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
