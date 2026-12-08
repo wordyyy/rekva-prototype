@@ -43,7 +43,7 @@
   let ui = freshUi();
 
   function freshUi() {
-    return { tab: "status", newObject: false, editQuestionnaire: false, blockId: null, draftChange: null, guide: null, generating: false, test: null };
+    return { tab: "status", newObject: false, editQuestionnaire: false, blockId: null, draftChange: null, guide: null, generating: false, test: null, open: {} };
   }
 
   function freshState() {
@@ -234,7 +234,7 @@
       <p>Смета утверждена. Чтобы вести ремонт по блокам — принимать правки, фотоотчёты и оплату блоков, — нужна подписка заказчика.</p>
       <div class="row">${role() === "customer"
         ? `<button class="primary" data-action="goto" data-tab="tariff">Оформить подписку</button>`
-        : `<span class="muted">Подписку оформляет заказчик: переключитесь на роль «Заказчик».</span>`}</div></div>`;
+        : `<span class="state">Подписку оформляет заказчик: переключитесь на роль «Заказчик».</span>`}</div></div>`;
   }
 
   // ---------- отрисовка ----------
@@ -253,6 +253,13 @@
     chart: '<svg viewBox="0 0 24 24"><path d="M5 19V5M5 19h14M9 16v-5M13 16V8M17 16v-3"/></svg>'
   };
   function ico(name) { return `<span class="ico">${ICONS[name]}</span>`; }
+  // на экране только главное: пояснение открывается по нажатию на заголовок
+  function isOpen(key) { return !!ui.open[key]; }
+  function tgl(key, label) {
+    return `<button type="button" class="tgl ${isOpen(key) ? "open" : ""}" data-action="toggle" data-key="${key}" aria-expanded="${isOpen(key)}">${label}<span class="tgl-ico">${ICONS.arrow}</span></button>`;
+  }
+  function reveal(key, html) { return isOpen(key) ? `<div class="reveal">${html}</div>` : ""; }
+  function fact(text) { return `<span class="fact">${text}</span>`; }
   document.querySelectorAll("[data-ico]").forEach((el) => { el.innerHTML = ICONS[el.dataset.ico]; });
 
   let lastTab = null;
@@ -313,16 +320,15 @@
     const r = role();
     const curTotal = o.approved && cur ? blockTotal(o, cur) : 0;
     const pendSum = t.pending.reduce((sum, c) => sum + c.price, 0);
-    const paidCount = o.blocks.filter((b) => b.status === "paid").length;
     const kpis = r === "brigade" ? `
-        ${kpi("Получено", money(t.paid), `блоков оплачено: ${paidCount} из ${o.blocks.length}`)}
-        ${kpi("К получению за текущий блок", curTotal ? money(curTotal) : "—", cur && o.approved ? `«${esc(cur.name)}» · после приёмки по фото` : "нет активного блока")}
-        ${kpi("Ждёт подтверждения заказчика", signedMoney(pendSum), `${t.pending.length} шт. · в работу пока не идёт`)}
-        ${kpi("Осталось по смете", money(total - t.paid), `срок ${t.days + t.delay} дн.`)}` : `
-        ${kpi("Смета по плану", money(t.plan), `${o.blocks.length} блоков, ${t.days} дн.`)}
-        ${kpi("Подтверждённые изменения", signedMoney(t.changeSum), `${t.confCount} шт., срок ${signedDays(t.delay)}`)}
-        ${kpi("Итого по смете", money(total), `срок ${t.days + t.delay} дн.`)}
-        ${kpi("Оплачено", money(t.paid), `блоков закрыто: ${t.closed.length} из ${o.blocks.length}`)}`;
+        ${kpi("Получено", money(t.paid))}
+        ${kpi("К получению за текущий блок", curTotal ? money(curTotal) : "—")}
+        ${kpi("Ждёт подтверждения заказчика", signedMoney(pendSum))}
+        ${kpi("Осталось по смете", money(total - t.paid))}` : `
+        ${kpi("Смета по плану", money(t.plan))}
+        ${kpi("Подтверждённые изменения", signedMoney(t.changeSum))}
+        ${kpi("Итого по смете", money(total))}
+        ${kpi("Оплачено", money(t.paid))}`;
 
     return `
       <section class="hero ${r === "brigade" ? "brigade" : ""}">
@@ -330,8 +336,7 @@
           <div>
             <p class="eyebrow">${o.isDemo ? "Демо-объект" : "Объект"}${q ? ` · ${esc(q.flat.toLowerCase())}, ${esc(q.area)} м²` : ""}</p>
             <h1>${esc(headline)}</h1>
-            <p class="hero-sub">${o.approved && cur ? `<span class="chip">${STATUS[cur.status].label}</span>` : ""}
-              <span>Закрыто блоков: ${t.closed.length} из ${o.blocks.length}</span></p>
+            ${o.approved && cur ? `<p class="hero-sub"><span class="chip">${STATUS[cur.status].label}</span></p>` : ""}
             ${sch ? `<p class="hero-date"><span>Окончание работ по смете: <b>${fmtDate(sch.finish)}</b>${sch.started ? "" : " при старте сегодня"}</span>
               ${sch.gap != null ? `<span class="chip ${sch.gap < 0 ? "bad" : ""}">${gapText(sch)}</span>` : ""}</p>`
               : (q && q.moveIn ? `<p class="hero-date"><span>Заезд: ${fmtDate(q.moveIn)}</span></p>` : "")}
@@ -354,9 +359,9 @@
         <h2>Что требует действия · ${roleName(role())}</h2>
         ${todo.length ? `<div class="todos">${todo.map((x) => `
           <div class="todo">
-            <div class="todo-main"><p class="todo-title">${x.text}</p>${x.sub ? `<p class="todo-sub">${x.sub}</p>` : ""}</div>
+            <div class="todo-main"><p class="todo-title">${x.text}</p>${x.facts ? `<div class="facts">${x.facts}</div>` : ""}</div>
             ${x.actions ? `<div class="todo-actions">${x.actions}</div>` : ""}
-          </div>`).join("")}</div>` : `<p class="muted">Сейчас от вас ничего не ждут.</p>`}
+          </div>`).join("")}</div>` : `<p>Сейчас от вас ничего не ждут.</p>`}
       </div>
 
       ${o.approved || t.days ? ganttCard(o) : ""}
@@ -366,21 +371,20 @@
         <ol class="steps">${o.blocks.map((b) => `
           <li><button class="step" data-action="open-block" data-id="${b.id}">
             <span class="step-n s-${o.approved ? b.status : "planned"}">${b.status === "paid" ? ICONS.check : b.id}</span>
-            <span class="step-body"><strong>${esc(b.name)}</strong>
-              <span class="muted">${o.approved ? STATUS[b.status].label : "Черновик"}${b.days ? ` · ${b.days + blockDelay(o, b)} дн.` : ""}</span></span>
+            <span class="step-body"><strong>${esc(b.name)}</strong></span>
+            ${o.approved && !["planned", "paid"].includes(b.status) ? badge(STATUS, b.status) : ""}
             <span class="step-sum">${b.plan ? money(blockTotal(o, b)) : "—"}</span>
           </button></li>`).join("")}</ol>
       </div>
 
       <div class="card">
-        <h2>Соблюдаются ли правила ремонта?</h2>
-        <p class="muted">Здесь показана вся история выбранного объекта. Ориентиры для ранней диагностики — 70% закрытых блоков с фото и 50% действующих подтверждённых правок, согласованных до старта блока.</p>
+        <h2>${tgl("rules", "Соблюдаются ли правила ремонта?")}</h2>
+        ${reveal("rules", `<p>Считаем по всей истории объекта. Ориентиры для ранней диагностики: не меньше 70% закрытых блоков с фотоотчётом и не меньше 50% действующих подтверждённых правок, согласованных до старта блока.</p>
+          <p>С фотоотчётом закрыто ${t.closedWithPhoto.length} из ${t.closed.length} блоков. До начала блока согласовано ${t.beforeStart.length} из ${t.decided.length} подтверждённых правок. Карточки, которые ждут подтверждения, в смету не входят.</p>`)}
         <div class="grid">
-          ${kpi("Блоки, закрытые с фотоотчётом", shareBlocks == null ? "—" : pct(t.closedWithPhoto.length, t.closed.length),
-              `${t.closedWithPhoto.length} из ${t.closed.length} закрытых · порог 70%`, shareBlocks, 0.7)}
-          ${kpi("Правки, подтверждённые до начала блока", shareBefore == null ? "—" : pct(t.beforeStart.length, t.decided.length),
-              `${t.beforeStart.length} из ${t.decided.length} подтверждённых · порог 50%`, shareBefore, 0.5)}
-          ${kpi("Ждут подтверждения", String(t.pending.length), "в смету пока не входят")}
+          ${kpi("Блоки, закрытые с фотоотчётом", shareBlocks == null ? "—" : pct(t.closedWithPhoto.length, t.closed.length), shareBlocks, 0.7)}
+          ${kpi("Правки, подтверждённые до начала блока", shareBefore == null ? "—" : pct(t.beforeStart.length, t.decided.length), shareBefore, 0.5)}
+          ${kpi("Ждут подтверждения", String(t.pending.length))}
         </div>
         <div class="row actions"><button class="small" data-action="goto" data-tab="metrics">Все показатели объекта</button></div>
       </div>`;
@@ -405,8 +409,10 @@
     const pos = (x) => (Math.max(0, x) / span * 100).toFixed(2) + "%";
     const late = moveOff != null && total > moveOff;
     return `<div class="card">
-      <div class="card-head"><h2>График ремонта</h2>
-        <span class="muted">${o.startDate ? `старт ${fmtDate(start)}` : "при старте сегодня"} · окончание ${fmtDate(addDays(start, total))}</span></div>
+      <h2>${tgl("gantt", "График ремонта")}</h2>
+      ${reveal("gantt", `<p>${o.startDate ? `Старт ${fmtDate(start)}` : "При старте сегодня"}, окончание ${fmtDate(addDays(start, total))}.</p>
+        <p class="g-legend"><span><i class="g-key s-paid"></i>оплачен</span><span><i class="g-key s-work"></i>идёт</span><span><i class="g-key s-planned"></i>впереди</span>
+          <span><i class="g-key g-shift"></i>сдвиг по правкам</span>${moveOff != null ? `<span><i class="g-key g-flagkey ${late ? "late" : ""}"></i>заезд ${fmtDate(moveIn)}</span>` : ""}</p>`)}
       <div class="gantt">
         ${rows.map((x) => `<div class="g-row">
           <span class="g-name">${x.b.id}. ${esc(x.b.name)}</span>
@@ -417,8 +423,6 @@
           </div>
         </div>`).join("")}
       </div>
-      <p class="g-legend"><span><i class="g-key s-paid"></i>оплачен</span><span><i class="g-key s-work"></i>идёт</span><span><i class="g-key s-planned"></i>впереди</span>
-        <span><i class="g-key g-shift"></i>сдвиг по правкам</span>${moveOff != null ? `<span><i class="g-key g-flagkey ${late ? "late" : ""}"></i>заезд ${fmtDate(moveIn)}</span>` : ""}</p>
     </div>`;
   }
 
@@ -428,21 +432,24 @@
     const sch = schedule(o);
     const rejected = o.changes.filter((c) => c.status === "rejected").length;
     return `<div class="card final">
-      <div class="card-head"><div><p class="eyebrow dark">Ремонт завершён</p><h2>Итог ремонта</h2></div><span class="badge ok">Все блоки оплачены</span></div>
+      <div class="card-head"><div><p class="eyebrow dark">Ремонт завершён</p><h2>${tgl("final", "Итог ремонта")}</h2></div><span class="badge ok">Все блоки оплачены</span></div>
+      ${reveal("final", `<p>Изменения по ходу ремонта: ${signedMoney(t.changeSum)}; сверх согласованного ничего не оплачено.</p>
+        ${sch ? `<p>Окончание работ ${fmtDate(sch.finish)}${sch.gap != null ? `, ${gapText(sch)}` : "."}</p>` : ""}
+        <p>Правки: ${t.beforeStart.length} до начала блока, ${t.decided.length - t.beforeStart.length} во время; отклонено ${rejected}.</p>`)}
       <div class="grid">
-        ${kpi("Деньги: план → итог", `${money(t.plan)} → ${money(t.plan + t.changeSum)}`, `изменения ${signedMoney(t.changeSum)}; сверх согласованного не оплачено`)}
-        ${kpi("Срок: план → итог", `${t.days} → ${t.days + t.delay} дн.`, sch ? `окончание ${fmtDate(sch.finish)}${sch.gap != null ? `, ${gapText(sch)}` : ""}` : "")}
-        ${kpi("Правки", `${t.decided.length} подтверждено`, `${t.beforeStart.length} до начала блока, ${t.decided.length - t.beforeStart.length} во время; отклонено ${rejected}`)}
+        ${kpi("Деньги: план → итог", `${money(t.plan)} → ${money(t.plan + t.changeSum)}`)}
+        ${kpi("Срок: план → итог", `${t.days} → ${t.days + t.delay} дн.`)}
+        ${kpi("Правки", `${t.decided.length} подтверждено`)}
       </div>
       <div class="row actions"><button class="small" data-action="download-log">Скачать журнал</button>
         <button class="small" data-action="goto" data-tab="metrics">Все показатели объекта</button></div>
     </div>`;
   }
 
-  function kpi(label, value, hint, share, threshold) {
+  function kpi(label, value, share, threshold) {
     const meter = share == null || threshold == null ? "" :
       `<div class="meter ${share >= threshold ? "ok" : "low"}"><i style="width:${Math.round(share * 100)}%"></i><b style="left:${threshold * 100}%"></b></div>`;
-    return `<div class="kpi"><div class="label">${label}</div><div class="value">${value}</div>${meter}<div class="hint">${hint}</div></div>`;
+    return `<div class="kpi"><div class="label">${label}</div><div class="value">${value}</div>${meter}</div>`;
   }
 
   // путь нового объекта: анкета → фото и вариант → смета → утверждение → подписка → ремонт по блокам
@@ -451,36 +458,35 @@
     const r = role();
     const priced = o.blocks.every((b) => b.plan > 0 && b.days > 0);
     const steps = [
-      { t: "Анкета", d: "Стиль, бюджет, срок заезда", done: !!o.questionnaire },
-      { t: "Фото и вариант", d: "Три варианта отделки с ценой", done: !!o.variant },
-      { t: "Смета от бригадира", d: "Цены и сроки по блокам", done: priced },
-      { t: "Утверждение сметы", d: "Проверка бюджета и срока", done: o.approved },
-      { t: "Подписка", d: "1 490 или 2 490 ₽ в месяц", done: !!o.sub },
-      { t: "Ремонт по блокам", d: "Правки, фотоотчёты, оплата", done: false }
+      { t: "Анкета", done: !!o.questionnaire },
+      { t: "Фото и вариант · по желанию", done: !!o.variant },
+      { t: "Смета от бригадира", done: priced },
+      { t: "Утверждение сметы", done: o.approved },
+      { t: "Подписка", done: !!o.sub },
+      { t: "Ремонт по блокам", done: false }
     ];
     // фото и вариант можно пропустить, поэтому текущим считаем первый обязательный незакрытый шаг
     const cur = o.approved ? 4 : (priced ? 3 : (o.variant ? 2 : 1));
     let cta = "";
     if (o.approved) {
       cta = r === "customer" ? `<button class="primary" data-action="goto" data-tab="tariff">Оформить подписку</button>`
-        : `<span class="muted">Подписку оформляет заказчик: переключитесь на роль «Заказчик».</span>`;
+        : `<span class="state">Подписку оформляет заказчик: переключитесь на роль «Заказчик».</span>`;
     } else if (r === "customer") {
-      if (!o.variant) cta = `<button class="primary" data-action="goto" data-tab="variants">Сфотографировать комнату</button>
-        <span class="muted">Шаг можно пропустить: бригадир уже может вносить цены.</span>`;
+      if (!o.variant) cta = `<button class="primary" data-action="goto" data-tab="variants">Сфотографировать комнату</button>`;
       else if (priced) cta = `<button class="primary" data-action="goto" data-tab="estimate">Открыть смету</button>`;
-      else cta = `<span class="muted">Ждём цены и сроки от бригадира: переключитесь на роль «Бригадир».</span>`;
+      else cta = `<span class="state">Ждём цены и сроки от бригадира: переключитесь на роль «Бригадир».</span>`;
       if (!priced) cta += o.invitedAt
         ? `<span class="badge ok">Бригадиру отправлена ссылка ${fmtDate(o.invitedAt)}</span>`
         : `<button class="ghost" data-action="invite">Пригласить бригадира по ссылке</button>`;
     } else {
-      cta = priced ? `<span class="muted">Смету утверждает заказчик: переключитесь на роль «Заказчик».</span>`
+      cta = priced ? `<span class="state">Смету утверждает заказчик: переключитесь на роль «Заказчик».</span>`
         : `<button class="primary" data-action="goto" data-tab="estimate">Внести цены и сроки</button>`;
     }
     return `<div class="card path"><h2>Путь объекта</h2>
       <ol class="path-steps">${steps.map((x, i) => `
         <li class="${x.done ? "done" : i === cur ? "cur" : ""}">
           <span class="step-n ${x.done ? "s-paid" : i === cur ? "s-work" : ""}">${x.done ? ICONS.check : i + 1}</span>
-          <span class="path-text"><strong>${x.t}</strong><span class="muted">${x.d}</span></span>
+          <span class="path-text"><strong>${x.t}</strong></span>
         </li>`).join("")}</ol>
       <div class="row">${cta}</div></div>`;
   }
@@ -504,13 +510,13 @@
     }
     o.changes.filter((c) => c.status === "pending" && c.by !== r).forEach((c) =>
       items.push({
-        text: `Подтвердить или отклонить изменение №${c.id} (${esc(block(o, c.blockId).name)}): ${signedMoney(c.price)}.`,
-        sub: `${esc(c.what)} · срок ${signedDays(c.delay)}`,
+        text: `Изменение №${c.id}: ${esc(c.what)}`,
+        facts: fact(signedMoney(c.price)) + fact(`срок ${signedDays(c.delay)}`) + fact(esc(block(o, c.blockId).name)),
         actions: `<button class="small primary" data-action="confirm" data-id="${c.id}">Подтвердить</button>
           <button class="small" data-action="reject" data-id="${c.id}">Отклонить</button>`
       }));
     o.changes.filter((c) => c.status === "pending" && c.by === r).forEach((c) =>
-      items.push({ text: `Изменение №${c.id} ждёт ответа: ${roleName(other(r)).toLowerCase()} ещё не подтвердил.`, sub: esc(c.what) }));
+      items.push({ text: `Изменение №${c.id} «${esc(c.what)}» ждёт ответа: ${roleName(other(r)).toLowerCase()} ещё не подтвердил.` }));
     const active = o.blocks.some((b) => ["work", "review", "returned"].includes(b.status));
     const nextPlanned = o.blocks.find((b) => b.status === "planned");
     if (r === "brigade" && !active && nextPlanned && !nextPlanned.window)
@@ -574,23 +580,21 @@
 
     let actions = "";
     if (!o.approved && r === "brigade") {
-      actions = `<div class="row"><button class="primary" data-action="save-estimate">Сохранить цены и сроки</button>
-        <span class="muted">После утверждения сметы цены блоков меняются только карточкой изменения.</span></div>`;
+      actions = `<div class="row"><button class="primary" data-action="save-estimate">Сохранить цены и сроки</button></div>`;
     } else if (!o.approved && r === "customer") {
       actions = `
         ${dateNote}${overBudget ? `<div class="note">Смета больше бюджета из анкеты на ${money(t.plan - budget)}. Попросите бригадира пересмотреть цены — до утверждения он может их изменить — или утвердите смету с этим превышением.</div>` : ""}
         <div class="row"><button class="primary" data-action="approve" ${ready ? "" : "disabled"}>Утвердить смету по блокам</button>
-        ${ready ? "" : `<span class="muted">Ждём, пока бригадир внесёт цены и сроки по всем блокам.</span>`}</div>`;
+        ${ready ? "" : `<span class="state">Ждём, пока бригадир внесёт цены и сроки по всем блокам.</span>`}</div>`;
     } else {
-      actions = `<p class="muted">Смета утверждена. Любое изменение цены или состава работ — через вкладку «Изменения».</p>
-        ${needsSub(o) && r === "customer" ? `<div class="row"><button class="primary" data-action="goto" data-tab="tariff">Оформить подписку</button>
-          <span class="muted">Подписка нужна, чтобы вести ремонт по блокам.</span></div>` : ""}`;
+      actions = `<p>Смета утверждена. Любое изменение цены или состава работ — через вкладку «Изменения».</p>
+        ${needsSub(o) && r === "customer" ? `<div class="row actions"><button class="primary" data-action="goto" data-tab="tariff">Оформить подписку</button></div>` : ""}`;
     }
 
     return `
       <div class="card">
         <div class="card-head"><h2>Смета по блокам</h2>
-          ${budget ? `<span class="muted">Бюджет из анкеты: ${money(budget)}</span>` : ""}</div>
+          ${budget ? fact(`Бюджет из анкеты: ${money(budget)}`) : ""}</div>
         ${variantNote}
         <div class="est">${rows}
           <div class="est-row total">
@@ -645,7 +649,7 @@
 
     const order = { pending: 0, confirmed: 1, rejected: 2, withdrawn: 3, replaced: 4 };
     const list = o.changes.slice().sort((a, b) => (order[a.status] - order[b.status]) || (b.id - a.id));
-    const cards = list.map((c) => changeCard(o, c)).join("") || `<p class="muted">Изменений пока нет.</p>`;
+    const cards = list.map((c) => changeCard(o, c)).join("") || `<p>Изменений пока нет.</p>`;
 
     return `${form}<div class="card"><h2>Карточки изменений</h2>${cards}</div>`;
   }
@@ -658,37 +662,35 @@
       actions = `<div class="row"><button class="primary" data-action="confirm" data-id="${c.id}">Подтвердить</button>
         <button class="ghost" data-action="reject" data-id="${c.id}">Отклонить</button></div>`;
     } else if (c.status === "pending") {
-      actions = `<div class="row"><span class="muted">Ждёт ответа: ${roleName(other(r)).toLowerCase()}.</span>
+      actions = `<div class="row"><span class="state">Ждёт ответа: ${roleName(other(r)).toLowerCase()}.</span>
         <button class="small" data-action="withdraw" data-id="${c.id}">Отозвать</button></div>`;
     } else if (c.status === "confirmed") {
       const closed = b.status === "topay" || b.status === "paid";
-      actions = `<div class="row"><span class="muted">Запись подтверждена обеими сторонами и не редактируется.</span>
-        ${closed ? "" : `<button class="small" data-action="fix" data-id="${c.id}">Исправить новой карточкой</button>`}</div>`;
+      actions = closed ? "" : `<div class="row"><button class="small" data-action="fix" data-id="${c.id}">Исправить новой карточкой</button></div>`;
     }
     const replacedBy = o.changes.find((x) => x.replaces === c.id && x.status === "confirmed");
     const oldCard = c.replaces ? o.changes.find((x) => x.id === c.replaces && x.status === "confirmed") : null;
     const extra = c.delay - (oldCard ? oldCard.delay : 0);
     const sch = c.status === "pending" && extra !== 0 ? schedule(o, extra) : null;
     const thread = (c.comments || []).map((m) => `
-      <div class="msg ${m.role === r ? "mine" : ""}"><span class="msg-who">${roleName(m.role)} · ${fmtDate(m.ts)}</span>${esc(m.text)}</div>`).join("");
+      <div class="msg ${m.role === r ? "mine" : ""}"><b class="msg-who">${roleName(m.role)}:</b> ${esc(m.text)}</div>`).join("");
     const commentBox = c.status === "pending" ? `
       <div class="comment-row"><input type="text" data-comment="${c.id}" maxlength="300" placeholder="Вопрос или комментарий до решения" aria-label="Комментарий к изменению №${c.id}">
         <button class="small" data-action="comment" data-id="${c.id}">Отправить</button></div>` : "";
     return `
       <div class="change st-${c.status} ${c.status === "pending" ? "" : "locked"}">
         <div class="change-head">
-          <div class="row"><strong class="change-no">№${c.id}</strong> ${badge(CHANGE_STATUS, c.status)}
+          <div class="row"><strong class="change-no">${tgl("c" + c.id, "№" + c.id)}</strong> ${badge(CHANGE_STATUS, c.status)}
             ${c.status === "confirmed" || c.status === "replaced"
               ? (c.beforeStart ? `<span class="badge ok">до начала блока</span>` : `<span class="badge warn">во время блока</span>`) : ""}
           </div>
           <div class="change-price ${c.price > 0 ? "up" : c.price < 0 ? "down" : ""}">${signedMoney(c.price)}</div>
         </div>
         <div class="change-what">${esc(c.what)}</div>
-        <div class="change-facts">срок ${signedDays(c.delay)} · блок «${esc(b.name)}»</div>
+        <div class="facts">${fact(`срок ${signedDays(c.delay)}`)}${fact(esc(b.name))}${c.replaces ? fact(`заменяет №${c.replaces}`) : ""}${replacedBy ? fact(`заменена №${replacedBy.id}`) : ""}</div>
         ${c.status === "rejected" && c.rejectReason ? `<div class="change-reason">Причина отказа: ${esc(c.rejectReason)}</div>` : ""}
         ${sch ? `<div class="change-date ${sch.gap != null && sch.gap < 0 ? "late" : ""}">Если подтвердить: окончание работ ${fmtDate(sch.finish)}${sch.gap != null ? ` — ${gapText(sch)}` : ""}</div>` : ""}
-        <div class="meta">Предложил: ${roleName(c.by).toLowerCase()} · ${fmtDate(c.created)}${c.decided ? ` · решение: ${fmtDate(c.decided)}` : ""}
-          ${c.replaces ? ` · заменяет карточку №${c.replaces}` : ""}${replacedBy ? ` · заменена карточкой №${replacedBy.id}` : ""}</div>
+        ${reveal("c" + c.id, `<p>Предложил ${roleName(c.by).toLowerCase()} ${fmtDate(c.created)}.${c.decided ? ` Решение принято ${fmtDate(c.decided)}.` : " Решения пока нет."}</p>`)}
         ${thread ? `<div class="thread">${thread}</div>` : ""}${commentBox}
         ${actions}
       </div>`;
@@ -702,13 +704,14 @@
     const hours = b.reviewAt && b.acceptedAt ? (new Date(b.acceptedAt) - new Date(b.reviewAt)) / 3600000 : null;
     const paidSum = b.paidSum != null ? b.paidSum : blockTotal(o, b);
     return `<div class="summary">
-      <h3>Итог блока</h3>
+      <h3>${tgl("sum" + b.id, "Итог блока")}</h3>
+      ${reveal("sum" + b.id, `<p>Изменения ${signedMoney(paidSum - b.plan)}, сдвиг срока ${signedDays(delay)} ${ch.length ? `Правок: ${before} до начала блока, ${ch.length - before} во время.` : "Правок не было."}</p>
+        <p>Оплачен ${fmtDate(b.paidAt)}${hours != null ? `, приёмка заняла ${hoursText(hours)}` : ""}.</p>`)}
       <div class="grid">
-        ${kpi("Деньги: план → итог", `${money(b.plan)} → ${money(paidSum)}`, `изменения ${signedMoney(paidSum - b.plan)}`)}
-        ${kpi("Срок: план → итог", `${b.days} → ${b.days + delay} дн.`, `сдвиг ${signedDays(delay)}`)}
-        ${kpi("Правки", String(ch.length), ch.length ? `${before} до начала блока, ${ch.length - before} во время` : "правок не было")}
+        ${kpi("Деньги: план → итог", `${money(b.plan)} → ${money(paidSum)}`)}
+        ${kpi("Срок: план → итог", `${b.days} → ${b.days + delay} дн.`)}
+        ${kpi("Правки", String(ch.length))}
       </div>
-      <p class="muted">Оплачен ${fmtDate(b.paidAt)}${hours != null ? ` · приёмка заняла ${hoursText(hours)}` : ""}.</p>
     </div>`;
   }
 
@@ -738,7 +741,7 @@
       return `<div class="photo-slot ${v ? "done" : ""}">
         ${img}
         <div class="photo-name">${v ? `<span class="tick">${ICONS.check}</span>` : ""}${esc(p)}</div>
-        ${checks[i] ? `<div class="photo-hint">Должно быть видно: ${esc(checks[i])}</div>` : ""}
+        ${checks[i] && isOpen("ph") ? `<div class="photo-hint">Должно быть видно: ${esc(checks[i])}</div>` : ""}
         ${canUpload ? `<div class="row">
           <label class="small filebtn">${v ? "Заменить" : "Загрузить"}<input type="file" accept="image/*" data-photo="${i}" hidden></label>
           ${v ? "" : `<button class="small" data-action="demo-photo" data-idx="${i}">Демо-снимок</button>`}
@@ -753,47 +756,46 @@
     const notBought = mats.filter((m) => !bought[m]);
     const showMats = mats.length && (win !== "none") && (b.status === "planned" || b.status === "work");
     const matsBox = showMats ? `
-      <h3>Список закупки на блок (${mats.length - notBought.length} из ${mats.length} куплено)</h3>
+      <h3>Условный список закупки на блок (${mats.length - notBought.length} из ${mats.length} куплено)</h3>
       <ul class="mats">${mats.map((m, i) => `
         <li class="${bought[m] ? "done" : ""}"><label><input type="checkbox" data-buy="${i}" ${bought[m] ? "checked" : ""} ${r === "customer" ? "" : "disabled"}>
-          <span>${esc(m)}</span></label></li>`).join("")}</ul>
-      <p class="muted">Список условный. ${r === "customer" ? "Отмечайте, что уже куплено: бригадир это видит." : "Отметки ставит заказчик."}</p>` : "";
+          <span>${esc(m)}</span></label></li>`).join("")}</ul>` : "";
     const windowBox = b.status === "planned" ? `
       <div class="window w-${win}">
-        <div class="card-head"><h3>Окно правок перед блоком</h3>
+        <div class="card-head"><h3>${tgl("win", "Окно правок перед блоком")}</h3>
           ${win === "open" ? `<span class="badge warn">Открыто · ждём заказчика</span>` : win === "closed" ? `<span class="badge ok">Закрыто · правок больше нет</span>` : `<span class="badge">Ещё не открыто</span>`}</div>
-        <p class="muted">Пока блок не начат, все правки по нему считаются правками до начала блока. Перед стартом бригадир открывает окно и отправляет список закупки, заказчик предлагает правки или подтверждает, что их нет.</p>
+        ${reveal("win", `<p>Пока блок не начат, все правки по нему считаются правками до начала блока. Перед стартом бригадир открывает окно и отправляет список закупки, заказчик предлагает правки или подтверждает, что их нет.</p>`)}
       </div>` : "";
 
     let actions = "";
     if (b.status === "planned" && r === "brigade") {
       if (win === "none") actions = `<button class="primary" data-action="open-window">Открыть окно правок и отправить список закупки</button>`;
-      else if (win === "open") actions = `<span class="muted">Ждём заказчика: он предлагает правки или подтверждает, что их нет.</span>`;
+      else if (win === "open") actions = `<span class="state">Ждём заказчика: он предлагает правки или подтверждает, что их нет.</span>`;
       else actions = `<button class="primary" data-action="start">Начать блок</button>
-        ${notBought.length ? `<span class="muted">Ещё не куплено: ${notBought.length} из ${mats.length} позиций.</span>` : ""}`;
+        ${notBought.length ? `<span class="state">Ещё не куплено: ${notBought.length} из ${mats.length} позиций.</span>` : ""}`;
     } else if (b.status === "planned") {
       if (win === "open") actions = `<button class="primary" data-action="close-window">Правок нет, можно начинать</button>
         <button class="ghost" data-action="propose" data-id="${b.id}">Предложить правку</button>`;
-      else if (win === "closed") actions = `<span class="muted">Окно правок закрыто: ждём, когда бригадир начнёт блок.</span>`;
-      else actions = `<span class="muted">Блок ещё не начат. Окно правок откроет бригадир перед стартом; правку можно предложить уже сейчас.</span>
+      else if (win === "closed") actions = `<span class="state">Окно правок закрыто: ждём, когда бригадир начнёт блок.</span>`;
+      else actions = `<span class="state">Блок ещё не начат. Окно правок откроет бригадир перед стартом; правку можно предложить уже сейчас.</span>
         <button class="ghost" data-action="propose" data-id="${b.id}">Предложить правку</button>`;
     } else if ((b.status === "work" || b.status === "returned") && r === "brigade") {
       actions = `<button class="primary" data-action="submit-review" ${missing.length ? "disabled" : ""}>Отправить на приёмку</button>
-        ${missing.length ? `<span class="muted">Не хватает снимков: ${missing.map(esc).join("; ")}.</span>` : ""}`;
+        ${missing.length ? `<span class="state">Не хватает снимков: ${missing.map(esc).join("; ")}.</span>` : ""}`;
     } else if (b.status === "work" || b.status === "returned") {
-      actions = `<span class="muted">Бригада выполняет блок: снимков ${photosDone(b)} из ${b.photoList.length}.</span>`;
+      actions = `<span class="state">Бригада выполняет блок: снимков ${photosDone(b)} из ${b.photoList.length}.</span>`;
     } else if (b.status === "review" && r === "customer") {
       actions = `<button class="primary" data-action="accept">Принять блок</button>
         <button class="ghost" data-action="return">Вернуть с замечанием</button>`;
     } else if (b.status === "review") {
-      actions = `<span class="muted">Блок у заказчика на приёмке.</span>`;
+      actions = `<span class="state">Блок у заказчика на приёмке.</span>`;
     } else if (b.status === "topay" && r === "customer") {
       actions = `<button class="primary big" data-action="pay">Отметить оплату: ${money(blockTotal(o, b))}</button>
-        <span class="muted">Оплата в прототипе имитируется: деньги не переводятся, фиксируется только факт.</span>`;
+        <span class="badge">Оплата имитируется</span>`;
     } else if (b.status === "topay") {
-      actions = `<span class="muted">Блок принят, ждёт оплаты заказчиком: ${money(blockTotal(o, b))}.</span>`;
+      actions = `<span class="state">Блок принят, ждёт оплаты заказчиком: ${money(blockTotal(o, b))}.</span>`;
     } else {
-      actions = `<span class="muted">Блок оплачен ${fmtDate(b.paidAt)}: ${money(b.paidSum != null ? b.paidSum : blockTotal(o, b))}.</span>`;
+      actions = `<span class="state">Блок оплачен ${fmtDate(b.paidAt)}: ${money(b.paidSum != null ? b.paidSum : blockTotal(o, b))}.</span>`;
     }
 
     const paymentBreakdown = showPaymentBreakdown && r === "customer" && b.status === "topay"
@@ -821,9 +823,9 @@
         ${b.returnNote && b.status === "returned" ? `<div class="note">Замечание заказчика: ${esc(b.returnNote)}</div>` : ""}
         ${windowBox}${matsBox}
         ${b.status === "paid" ? blockSummary(o, b) : ""}
-        <h3>Обязательные снимки (${photosDone(b)} из ${b.photoList.length})</h3>
+        <h3>${tgl("ph", `Обязательные снимки (${photosDone(b)} из ${b.photoList.length})`)}</h3>
+        ${reveal("ph", `<p>Под каждым снимком написано, что на нём должно быть видно. Подсказки помогают понять, что снято; качество скрытых работ они не подтверждают: технадзор сервис не заменяет.</p>`)}
         <div class="photos">${slots}</div>
-        <p class="muted photo-note">Подсказки помогают понять, что снято. Качество скрытых работ они не подтверждают: технадзор сервис не заменяет.</p>
         ${paymentBreakdown}${paymentList}<div class="row actions">${actions}</div>
       </div>`;
   }
@@ -981,18 +983,18 @@
         ${photo ? `<button class="primary" data-action="gen-variants" ${ui.generating ? "disabled" : ""}>Показать три варианта</button>` : ""}
       </div>`;
     } else if (!ready) {
-      photoControls = `<p class="muted">Фото комнаты загружает заказчик.</p>`;
+      photoControls = `<p>Фото комнаты загружает заказчик.</p>`;
     }
 
     const head = `
       <div class="card">
-        <div class="card-head"><div><p class="eyebrow dark">AI-визуализация</p><h2>Три варианта комнаты с ценой</h2></div>
+        <div class="card-head"><div><p class="eyebrow dark">AI-визуализация</p><h2>${tgl("var", "Три варианта комнаты с ценой")}</h2></div>
           <span class="badge">Демо · имитация</span></div>
-        <p class="muted">Заказчик фотографирует пустую комнату и получает три варианта отделки. Цена каждого берётся из каталога и раскладывается по блокам сметы. Выбранный вариант уходит бригадиру карточкой изменения: он подтверждает, что вариант выполним.</p>
+        ${reveal("var", `<p>Заказчик фотографирует пустую комнату и получает три варианта отделки. Цена каждого берётся из каталога и раскладывается по блокам сметы. Выбранный вариант уходит бригадиру карточкой изменения: он подтверждает, что вариант выполним.</p>
+          <p>В прототипе изображения условные: они нарисованы в браузере. Генерация по фото и проверка геометрии подключаются на этапе 1 roadmap.</p>`)}
         <div class="variant-src">
           <div class="variant-img small">${photo ? beforeLayer : `<div class="ph empty">${ICONS.camera}<span>нет фото</span></div>`}<span class="variant-tag">Фото комнаты</span></div>
           <div class="variant-src-text"><strong>Жилая комната${o.questionnaire ? `, ${esc(o.questionnaire.style).toLowerCase()}` : ""}</strong>
-            <p class="muted">В прототипе изображения условные: они нарисованы в браузере. Генерация по фото и проверка геометрии подключаются на этапе 1 roadmap.</p>
             ${photoControls}</div>
         </div>
         ${ui.generating ? `<ul class="gen">${GEN_STEPS.map((x, i) => `<li style="--d:${i * 0.5}s">${x}</li>`).join("")}</ul>` : ""}
@@ -1008,7 +1010,7 @@
       else if (st === "pending") action = `<span class="badge warn">Карточка №${pend.id} ждёт бригадира</span>`;
       else if (st === "chosen") action = `<span class="badge ok">Выбран</span>`;
       else if (r === "customer") action = `<button class="primary" data-action="pick-variant" data-key="${v.key}">Выбрать этот вариант</button>`;
-      else action = `<span class="muted">Вариант выбирает заказчик.</span>`;
+      else action = `<span class="state">Вариант выбирает заказчик.</span>`;
       return `
         <article class="variant ${st !== "free" ? "picked" : ""}">
           <div class="variant-img ba" style="--cut:28%">
@@ -1023,7 +1025,6 @@
             <h3>${esc(v.name)}</h3>
             ${fit || over > 0 ? `<div class="row">${fit ? `<span class="badge ok">Ближе всего к анкете</span>` : ""}
               ${over > 0 ? `<span class="badge warn">Выше бюджета на ${money(over)}</span>` : ""}</div>` : ""}
-            <p class="muted">${esc(v.desc)}</p>
             <ul class="variant-items">${v.items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
             <div class="variant-price">
               <div><span>Блок чистовой отделки</span>
@@ -1040,7 +1041,7 @@
     if (r === "customer") {
       const left = !o.sub ? "по подписке" : o.sub.plan === "design" ? "без ограничений" : ((o.regens || 0) >= 1 ? "замена использована" : "осталась 1 замена");
       regen = `<div class="card regen"><div class="row"><button class="ghost" data-action="regen" ${ui.generating ? "disabled" : ""}>Показать другие варианты</button>
-        <span class="muted">${!o.sub ? "Другие варианты доступны по подписке." : `Тариф «${TARIFFS[o.sub.plan].name}»: ${left}.`}</span>
+        ${fact(!o.sub ? "Другие варианты — по подписке" : `Тариф «${TARIFFS[o.sub.plan].name}»: ${left}`)}
         ${picked ? `<span class="badge ok">Сейчас выбран: ${esc(picked.name)}</span>` : ""}</div></div>`;
     }
     return `${head}<div class="variants">${cards}</div>${regen}`;
@@ -1050,10 +1051,10 @@
     const o = obj();
     const items = o.log.slice().reverse().map((l) =>
       `<li class="tl r-${l.role}"><span class="tl-dot"></span>
-        <div><p class="tl-text">${esc(l.text)}</p><p class="tl-meta"><strong>${roleName(l.role)}</strong> · ${fmtDate(l.ts)}</p></div></li>`).join("");
-    return `<div class="card"><div class="card-head"><h2>Журнал объекта</h2>
+        <div><p class="tl-head"><strong>${roleName(l.role)}</strong> · ${fmtDate(l.ts)}</p><p class="tl-text">${esc(l.text)}</p></div></li>`).join("");
+    return `<div class="card"><div class="card-head"><h2>${tgl("log", "Журнал объекта")}</h2>
         <button class="small" data-action="download-log">Скачать журнал</button></div>
-      <p class="muted">Журнал только дополняется: записи нельзя удалить или исправить задним числом.</p>
+      ${reveal("log", `<p>Журнал только дополняется: записи нельзя удалить или исправить задним числом.</p>`)}
       <ul class="timeline">${items}</ul></div>`;
   }
 
@@ -1194,16 +1195,16 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
     const cls = { ok: "ok", low: "warn", na: "", info: "ok" };
     return `
       <div class="card">
-        <div class="card-head"><div><p class="eyebrow dark">Дерево метрик</p><h2>Показатели объекта</h2></div></div>
-        <p class="muted">Формулы и цели взяты из дерева метрик проекта. Здесь они посчитаны по одному объекту; в продукте считаются по всем объектам за месяц.</p>
-        <div class="metrics">${rows.map((x) => {
+        <div class="card-head"><div><p class="eyebrow dark">Дерево метрик</p><h2>${tgl("metrics", "Показатели объекта")}</h2></div></div>
+        ${reveal("metrics", `<p>Формулы и цели взяты из дерева метрик проекта. Здесь они посчитаны по одному объекту; в продукте считаются по всем объектам за месяц. Формула и расчёт открываются по нажатию на название показателя.</p>`)}
+        <div class="metrics">${rows.map((x, i) => {
           const st = stateOf(x);
           return `<div class="metric">
             <div class="metric-top"><span class="eyebrow dark">${x.level}</span><span class="badge ${cls[st]}">${st === "low" && x.lowLabel ? x.lowLabel : label[st]}</span></div>
-            <strong class="metric-name">${x.name}</strong>
+            <strong class="metric-name">${tgl("m" + i, x.name)}</strong>
             <div class="metric-val"><b>${x.value}</b><span>цель: ${x.target}</span></div>
             ${x.share != null ? `<div class="meter ${x.share >= x.threshold ? "ok" : "low"}"><i style="width:${Math.round(x.share * 100)}%"></i><b style="left:${x.threshold * 100}%"></b></div>` : ""}
-            <p class="muted">${x.fact}. ${x.formula}.</p>
+            ${reveal("m" + i, `<p>${x.fact[0].toUpperCase() + x.fact.slice(1)}. ${x.formula}.</p>`)}
           </div>`;
         }).join("")}</div>
       </div>`;
@@ -1312,36 +1313,36 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
       const t = TARIFFS[key];
       let action = "";
       if (o.sub && o.sub.plan === key) action = `<span class="badge ok">Ваш тариф с ${fmtDate(o.sub.since).slice(0, 10)}</span>`;
-      else if (r !== "customer") action = `<span class="muted">Тариф выбирает заказчик.</span>`;
-      else if (!o.approved) action = `<span class="muted">Доступно после утверждения сметы.</span>`;
+      else if (r !== "customer") action = `<span class="state">Тариф выбирает заказчик.</span>`;
+      else if (!o.approved) action = `<span class="state">Доступно после утверждения сметы.</span>`;
       else if (o.sub) action = `<button class="ghost" data-action="switch-plan" data-plan="${key}">Перейти на этот тариф</button>`;
       else action = `<button class="primary" data-action="subscribe" data-plan="${key}">Оплатить первый месяц</button>`;
       return `<article class="tariff ${o.sub && o.sub.plan === key ? "picked" : ""}">
         <h3>${t.name}</h3>
-        <p class="tariff-price"><b>${money(t.price)}</b><span>в месяц, пока идёт ремонт</span></p>
+        <p class="tariff-price"><b>${money(t.price)}</b><span>в месяц</span></p>
         <ul class="variant-items">${t.feats.map((x) => `<li>${x}</li>`).join("")}</ul>
         <div class="row">${action}</div>
       </article>`;
     }).join("");
     return `
       <div class="card">
-        <div class="card-head"><div><p class="eyebrow dark">Подписка</p><h2>Тариф заказчика</h2></div>
+        <div class="card-head"><div><p class="eyebrow dark">Подписка</p><h2>${tgl("tariff", "Тариф заказчика")}</h2></div>
           <span class="badge">Оплата имитируется</span></div>
-        <p class="muted">Визуализация одной комнаты и смета по блокам — бесплатно. Подписка начинается после утверждения сметы и нужна, пока идут блоки. Платит заказчик, бригадир подключается бесплатно. Процент от сметы сервис не берёт.</p>
+        ${reveal("tariff", `<p>Визуализация одной комнаты и смета по блокам — бесплатно. Подписка начинается после утверждения сметы и нужна, пока идут блоки. Платит заказчик, бригадир подключается бесплатно. Процент от сметы сервис не берёт.</p>`)}
         <div class="tariffs">${cards}</div>
       </div>`;
   }
 
   function viewMore() {
-    const item = (tab, icon, title, sub) => `
+    const item = (tab, icon, title) => `
       <button class="more-item" data-action="goto" data-tab="${tab}">${ico(icon)}
-        <span><strong>${title}</strong><span class="muted">${sub}</span></span>${ico("arrow")}</button>`;
+        <span><strong>${title}</strong></span>${ico("arrow")}</button>`;
     return `<div class="card more">
-      ${item("variants", "spark", "Варианты", "AI-визуализация: три варианта комнаты с ценой")}
-      ${item("metrics", "chart", "Показатели", "Метрики объекта из дерева метрик проекта")}
-      ${item("log", "book", "Журнал", "Все события объекта, без правок задним числом")}
-      ${item("questionnaire", "form", "Анкета", "Черновое ТЗ и предпочтения заказчика")}
-      ${item("tariff", "check", "Тариф", "Подписка заказчика: 1 490 или 2 490 ₽ в месяц")}
+      ${item("variants", "spark", "Варианты отделки")}
+      ${item("metrics", "chart", "Показатели объекта")}
+      ${item("log", "book", "Журнал объекта")}
+      ${item("questionnaire", "form", "Анкета и черновое ТЗ")}
+      ${item("tariff", "check", "Тариф и подписка")}
     </div>`;
   }
 
@@ -1359,7 +1360,7 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
     if (!q) return `<div class="card"><p>Для этого объекта анкеты нет.</p></div>`;
     const editBtn = !o.approved && r === "customer"
       ? `<button class="ghost" data-action="edit-q">Изменить анкету</button>`
-      : (o.approved ? `<span class="muted">Смета утверждена: решения по анкете меняются только карточкой изменения с ценой.</span>` : "");
+      : (o.approved ? `<span class="state">Смета утверждена: решения по анкете меняются только карточкой изменения с ценой.</span>` : "");
     const chosen = VARIANTS.find((v) => ["chosen", "confirmed"].includes(variantState(o, v)));
     const row = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
     return `
@@ -1379,7 +1380,7 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
         </dl>
         <div class="row">${!o.approved && r === "customer" && !o.variant
           ? `<button class="primary" data-action="goto" data-tab="variants">Дальше: фото комнаты и варианты</button>` : ""}${editBtn}</div>
-        ${o.questionnaireVersions.length ? `<p class="muted">Сохранено прежних версий анкеты: ${o.questionnaireVersions.length}.</p>` : ""}
+        ${o.questionnaireVersions.length ? `<p>Сохранено прежних версий анкеты: ${o.questionnaireVersions.length}.</p>` : ""}
       </div>`;
   }
 
@@ -1388,7 +1389,7 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
     return `
       <div class="card">
         <h2>${title}</h2>
-        <p class="muted">Поля со звёздочкой обязательны. По ответам составляется черновое ТЗ и список блоков; цены и сроки по блокам вносит бригадир.</p>
+        <p>Поля со звёздочкой обязательны.</p>
         <form id="qForm" novalidate>
           <div class="field" data-f="flat"><label class="title">Квартира *</label>
             <select name="flat">${["Новостройка без отделки", "Новостройка с черновой отделкой", "Вторичное жильё"].map((x) =>
@@ -1513,6 +1514,11 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
       render(); window.scrollTo(0, 0); return;
     }
     if (a === "download-log") { downloadJournal(o); return; }
+    if (a === "toggle") {
+      const k = el.dataset.key;
+      ui.open[k] = !ui.open[k];
+      render(); return;
+    }
     if (a === "subscribe" || a === "switch-plan") {
       const plan = el.dataset.plan;
       if (role() !== "customer" || !TARIFFS[plan] || !o.approved) { toast("Подписку оформляет заказчик после утверждения сметы."); return; }
@@ -1880,7 +1886,7 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
     ui.tab = b.dataset.tab; ui.newObject = false; ui.editQuestionnaire = false; render(); window.scrollTo(0, 0);
   }));
   document.getElementById("objectSelect").addEventListener("change", (e) => {
-    state.current = e.target.value; ui.blockId = null; ui.draftChange = null; ui.newObject = false; save(); render();
+    state.current = e.target.value; ui.blockId = null; ui.draftChange = null; ui.newObject = false; ui.open = {}; save(); render();
   });
   document.getElementById("newObjectBtn").addEventListener("click", () => {
     ui.newObject = true; ui.tab = "questionnaire";
@@ -1934,7 +1940,7 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
     const sameObject = state.current === prevId;
     if (!sameObject) {
       // второе окно открыло другой объект или сбросило демо: черновик и выбранный блок относились к прежнему
-      ui.blockId = null; ui.draftChange = null; ui.newObject = false; ui.editQuestionnaire = false;
+      ui.blockId = null; ui.draftChange = null; ui.newObject = false; ui.editQuestionnaire = false; ui.open = {};
     }
     render();
     if (sameObject) {
