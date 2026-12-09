@@ -35,6 +35,16 @@
     </figure>
   </main>
 
+  <dialog class="modal-box" id="resetDialog" aria-labelledby="resetTitle">
+    <h3 id="resetTitle">Сбросить демо?</h3>
+    <p>Созданные объекты и снимки будут удалены из этого браузера.</p>
+    <form method="dialog" class="row end">
+      <button class="ghost" value="cancel" autofocus>Отмена</button>
+      <button class="primary danger" value="reset">Сбросить</button>
+    </form>
+  </dialog>
+  <p id="resetStatus" class="toast" role="status" hidden></p>
+
   <script>
     (function () {
       "use strict";
@@ -62,11 +72,30 @@
       document.getElementById("modeBrigade").href = "split.html?one=brigade" + (suffix ? "&" + suffix : "");
       document.getElementById("backLink").href = "index.html" + (suffix ? "?" + suffix : "");
 
-      document.getElementById("splitReset").addEventListener("click", function () {
-        try { localStorage.removeItem("rekva_state_v1"); } catch (e) { /* без хранилища просто перезагрузим экраны */ }
+      var resetDialog = document.getElementById("resetDialog");
+      var resetStatus = document.getElementById("resetStatus");
+      var storageKey = "rekva_state_v1";
+      function resetDemo() {
+        try {
+          localStorage.removeItem(storageKey);
+        } catch (e) {
+          resetStatus.textContent = "Хранилище браузера недоступно. Демо не сброшено.";
+          resetStatus.hidden = false;
+          return;
+        }
         Object.keys(frames).forEach(function (r) {
           if (frames[r].src) frames[r].contentWindow.location.reload();
         });
+      }
+      document.getElementById("splitReset").addEventListener("click", function () {
+        resetStatus.hidden = true;
+        resetDialog.returnValue = "";
+        resetDialog.showModal();
+      });
+      resetDialog.addEventListener("close", function () {
+        if (resetDialog.returnValue !== "reset") return;
+        if (navigator.locks && location.protocol !== "file:") navigator.locks.request(storageKey, resetDemo);
+        else resetDemo();
       });
     })();
   </script>

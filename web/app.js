@@ -39,6 +39,7 @@
 
   // ---------- состояние ----------
 
+  let storedRaw = null;
   let state = load();
   let ui = freshUi();
 
@@ -53,8 +54,8 @@
 
   function load() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) return upgrade(JSON.parse(raw));
+      storedRaw = localStorage.getItem(STORAGE_KEY);
+      if (storedRaw) return upgrade(JSON.parse(storedRaw));
     } catch (e) { /* повреждённое состояние — начинаем с демо */ }
     return freshState();
   }
@@ -76,12 +77,52 @@
     return s;
   }
 
-  function save() {
+  class SaveError extends Error {}
+
+  const CONFLICT_MESSAGE = "Данные обновились на другом экране. Проверьте их и повторите действие.";
+
+  function readStoredRaw() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      return localStorage.getItem(STORAGE_KEY);
     } catch (e) {
-      toast("В браузере не хватает места для фото. Удалите лишние объекты или сбросьте демо.");
+      throw new SaveError("Хранилище браузера недоступно. Действие не сохранено.");
     }
+  }
+
+  function save() {
+    if (readStoredRaw() !== storedRaw) throw new SaveError(CONFLICT_MESSAGE);
+    const raw = JSON.stringify(state);
+    try {
+      localStorage.setItem(STORAGE_KEY, raw);
+    } catch (e) {
+      throw new SaveError(e.name === "QuotaExceededError"
+        ? "В браузере не хватает места. Действие не сохранено."
+        : "Хранилище браузера недоступно. Действие не сохранено.");
+    }
+    storedRaw = raw;
+  }
+
+  // Запись и проверка версии выполняются вместе. В split оба экрана используют один ключ.
+  function withStateWrite(action, recheck = false) {
+    const versionAtClick = storedRaw;
+    const run = () => {
+      let beforeUi = { ...ui };
+      let objectId = state.current;
+      try {
+        const latest = readStoredRaw();
+        if (latest !== storedRaw) syncFromStorage(false);
+        if (!recheck && latest !== versionAtClick) { toast(CONFLICT_MESSAGE); return; }
+        beforeUi = { ...ui };
+        objectId = state.current;
+        action();
+      } catch (error) {
+        if (!(error instanceof SaveError)) throw error;
+        ui = beforeUi;
+        syncFromStorage(false, objectId);
+        toast(error.message);
+      }
+    };
+    return navigator.locks && location.protocol !== "file:" ? navigator.locks.request(STORAGE_KEY, run) : run();
   }
 
   // ---------- помощники ----------
@@ -113,8 +154,14 @@
     return Math.round((f(b) - f(a)) / 86400000);
   }
   function money(n) {
-    const v = Math.round(Number(n) || 0);
-    return v.toLocaleString("ru-RU") + " ₽";
+    const v = sumMoney([n]);
+    return v.toLocaleString("ru-RU", {
+      minimumFractionDigits: Number.isInteger(v) ? 0 : 2,
+      maximumFractionDigits: 2
+    }) + " ₽";
+  }
+  function sumMoney(values) {
+    return values.reduce((sum, value) => sum + Math.round((Number(value) || 0) * 100), 0) / 100;
   }
   function signedMoney(n) { return (n > 0 ? "+" : n < 0 ? "−" : "") + money(Math.abs(n)); }
   function signedDays(n) { return (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n) + " дн."; }
@@ -185,19 +232,30 @@
     // в смету входят только подтверждённые карточки, заменённые не считаем
     return o.changes.filter((c) => c.status === "confirmed" && (blockId == null || c.blockId === blockId));
   }
-  function blockChangeSum(o, b) { return countedChanges(o, b.id).reduce((s, c) => s + c.price, 0); }
+  function blockChangeSum(o, b) { return sumMoney(countedChanges(o, b.id).map((c) => c.price)); }
   function blockDelay(o, b) { return countedChanges(o, b.id).reduce((s, c) => s + c.delay, 0); }
-  function blockTotal(o, b) { return b.plan + blockChangeSum(o, b); }
+  function blockTotal(o, b) { return sumMoney([b.plan, blockChangeSum(o, b)]); }
+  function changeLimitError(o, b, price, delay, old) {
+    const total = blockTotal(o, b);
+    const days = b.days + blockDelay(o, b);
+    if (sumMoney([total, old ? -old.price : 0, price]) < 0) {
+      return `Скидка больше суммы блока: сейчас по блоку ${money(total)}.`;
+    }
+    if (days - (old ? old.delay : 0) + delay < 0) {
+      return `Срок блока нельзя сократить больше чем на ${days} дн.`;
+    }
+    return "";
+  }
   function photosDone(b) { return b.photoList.filter((p) => b.photos[p]).length; }
   function photosMissing(b) { return b.photoList.filter((p) => !b.photos[p]); }
 
   function totals(o) {
-    const plan = o.blocks.reduce((s, b) => s + b.plan, 0);
+    const plan = sumMoney(o.blocks.map((b) => b.plan));
     const days = o.blocks.reduce((s, b) => s + b.days, 0);
     const conf = countedChanges(o);
-    const changeSum = conf.reduce((s, c) => s + c.price, 0);
+    const changeSum = sumMoney(conf.map((c) => c.price));
     const delay = conf.reduce((s, c) => s + c.delay, 0);
-    const paid = o.blocks.filter((b) => b.status === "paid").reduce((s, b) => s + (b.paidSum != null ? b.paidSum : blockTotal(o, b)), 0);
+    const paid = sumMoney(o.blocks.filter((b) => b.status === "paid").map((b) => b.paidSum != null ? b.paidSum : blockTotal(o, b)));
     const closed = o.blocks.filter((b) => b.status === "topay" || b.status === "paid");
     const closedWithPhoto = closed.filter((b) => photosMissing(b).length === 0);
     // для критерия пилота считаем действующие подтверждённые правки: исправленная карточка и её замена — одна правка
@@ -304,7 +362,7 @@
     const shareBlocks = t.closed.length ? t.closedWithPhoto.length / t.closed.length : null;
     const shareBefore = t.decided.length ? t.beforeStart.length / t.decided.length : null;
     const todo = todoItems(o);
-    const total = t.plan + t.changeSum;
+    const total = sumMoney([t.plan, t.changeSum]);
     const q = o.questionnaire;
     const cur = o.blocks.find((b) => ["work", "review", "returned", "topay"].includes(b.status)) ||
       o.blocks.find((b) => b.status === "planned");
@@ -319,7 +377,7 @@
 
     const r = role();
     const curTotal = o.approved && cur ? blockTotal(o, cur) : 0;
-    const pendSum = t.pending.reduce((sum, c) => sum + c.price, 0);
+    const pendSum = sumMoney(t.pending.filter((c) => c.by === "brigade").map((c) => c.price));
     const kpis = r === "brigade" ? `
         ${kpi("Получено", money(t.paid))}
         ${kpi("К получению за текущий блок", curTotal ? money(curTotal) : "—")}
@@ -551,8 +609,8 @@
         </div>
         ${editable ? `
         <div class="est-edit">
-          <label>Цена, ₽<input type="number" min="0" step="1000" data-plan="${b.id}" value="${b.plan || ""}" placeholder="0"></label>
-          <label>Срок, дн.<input type="number" min="0" step="1" data-days="${b.id}" value="${b.days || ""}" placeholder="0"></label>
+          <label>Цена, ₽<input type="number" min="0" step="0.01" data-plan="${b.id}" data-block-key="${b.key}" value="${b.plan || ""}" placeholder="0"></label>
+          <label>Срок, дн.<input type="number" min="0" step="1" data-days="${b.id}" data-block-key="${b.key}" value="${b.days || ""}" placeholder="0"></label>
         </div>` : `
         <dl class="est-nums">
           <div><dt>План</dt><dd>${money(b.plan)}</dd></div>
@@ -636,7 +694,7 @@
             <input type="text" name="what" value="${esc(d.what || "")}" placeholder="Например: перенести розетку у кровати на 40 см левее"></div>
           <div class="fields-2">
             <div class="field"><label class="title">Цена, ₽ (скидка — со знаком минус)</label>
-              <input type="number" name="price" step="500" value="${d.price != null ? d.price : ""}"></div>
+              <input type="number" name="price" step="0.01" value="${d.price != null ? d.price : ""}"></div>
             <div class="field"><label class="title">Сдвиг срока, дн.</label>
               <input type="number" name="delay" step="1" value="${d.delay != null ? d.delay : 0}"></div>
           </div>
@@ -937,14 +995,24 @@
     return v ? { delta: v.delta, delay: v.delay } : { delta: 0, delay: 0 };
   }
 
+  function changeVariant(o, card) {
+    // В сохранённых ранее исправлениях могло отсутствовать поле variant.
+    while (card) {
+      if (card.variant) return card.variant;
+      if (!card.replaces || card.replaces >= card.id) return null;
+      card = o.changes.find((previous) => previous.id === card.replaces);
+    }
+    return null;
+  }
+
   function variantState(o, v) {
     if (!o.approved) return o.variant === v.key ? "chosen" : "free";
-    const c = o.changes.filter((x) => x.variant === v.key && (x.status === "pending" || x.status === "confirmed"))
+    const c = o.changes.filter((x) => (x.status === "pending" || x.status === "confirmed") && changeVariant(o, x) === v.key)
       .sort((a, b) => b.id - a.id)[0];
     if (c && c.status === "confirmed") return "confirmed";
     if (c && c.status === "pending") return "pending";
     // вариант, выбранный до утверждения сметы, действует, пока его не заменила подтверждённая карточка
-    const replacedByCard = o.changes.some((x) => x.variant && x.status === "confirmed");
+    const replacedByCard = o.changes.some((x) => x.status === "confirmed" && changeVariant(o, x));
     return !replacedByCard && o.variant === v.key ? "chosen" : "free";
   }
 
@@ -969,7 +1037,7 @@
     const ready = !!o.variantsReady || o.isDemo;
     const beforeLayer = photo && photo !== "demo" ? `<img src="${photo}" alt="Фото комнаты">` : roomSvg(empty);
     // уже подтверждённый вариант новая карточка заменит, поэтому его цену из сравнения с бюджетом убираем
-    const curVariant = o.changes.filter((c) => c.variant && c.status === "confirmed").sort((x, y) => y.id - x.id)[0];
+    const curVariant = o.changes.filter((c) => c.status === "confirmed" && changeVariant(o, c)).sort((x, y) => y.id - x.id)[0];
     const curVariantPrice = curVariant ? curVariant.price : 0;
     const ref = variantBase(o);
     const rd = (v) => v.delta - ref.delta;
@@ -991,19 +1059,20 @@
         <div class="card-head"><div><p class="eyebrow dark">AI-визуализация</p><h2>${tgl("var", "Три варианта комнаты с ценой")}</h2></div>
           <span class="badge">Демо · имитация</span></div>
         ${reveal("var", `<p>Заказчик фотографирует пустую комнату и получает три варианта отделки. Цена каждого берётся из каталога и раскладывается по блокам сметы. Выбранный вариант уходит бригадиру карточкой изменения: он подтверждает, что вариант выполним.</p>
-          <p>В прототипе изображения условные: они нарисованы в браузере. Генерация по фото и проверка геометрии подключаются на этапе 1 roadmap.</p>`)}
+          <p>Три карточки ниже используют условные изображения и цены. Для генерации по фотографии есть отдельный экран.</p>`)}
         <div class="variant-src">
           <div class="variant-img small">${photo ? beforeLayer : `<div class="ph empty">${ICONS.camera}<span>нет фото</span></div>`}<span class="variant-tag">Фото комнаты</span></div>
           <div class="variant-src-text"><strong>Жилая комната${o.questionnaire ? `, ${esc(o.questionnaire.style).toLowerCase()}` : ""}</strong>
             ${photoControls}</div>
         </div>
+        ${r === "customer" ? `<p><a href="room.html${esc(location.search)}">Обставить комнату по фото с ИИ</a></p>` : ""}
         ${ui.generating ? `<ul class="gen">${GEN_STEPS.map((x, i) => `<li style="--d:${i * 0.5}s">${x}</li>`).join("")}</ul>` : ""}
       </div>`;
     if (!ready) return head;
 
     const cards = rankedVariants(o).map(({ v, fit }, n) => {
       const st = variantState(o, v);
-      const pend = o.changes.find((x) => x.variant === v.key && x.status === "pending");
+      const pend = o.changes.find((x) => x.status === "pending" && changeVariant(o, x) === v.key);
       const over = budget && t.plan ? (t.plan + t.changeSum - curVariantPrice + rd(v)) - budget : 0;
       let action = "";
       if (st === "confirmed") action = `<span class="badge ok">Выбран · бригадир подтвердил</span>`;
@@ -1036,7 +1105,7 @@
         </article>`;
     }).join("");
 
-    const picked = VARIANTS.find((v) => ["chosen", "confirmed", "pending"].includes(variantState(o, v)));
+    const picked = VARIANTS.find((v) => ["chosen", "confirmed"].includes(variantState(o, v)));
     let regen = "";
     if (r === "customer") {
       const left = !o.sub ? "по подписке" : o.sub.plan === "design" ? "без ограничений" : ((o.regens || 0) >= 1 ? "замена использована" : "осталась 1 замена");
@@ -1116,12 +1185,15 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
       text: "Три варианта комнаты с ценой по блоку отделки, ползунок показывает комнату до и после. Изображения условные: генерация по фото подключается на этапе 1 roadmap." }
   ];
 
-  function guideGo(i) {
-    const g = GUIDE[i];
-    ui.guide = i;
-    state.role = g.role; ui.tab = g.tab; ui.newObject = false; ui.editQuestionnaire = false; ui.draftChange = null;
-    if (g.blockId) ui.blockId = g.blockId;
-    save(); render(); window.scrollTo(0, 0);
+  function guideGo(i, reset = false) {
+    withStateWrite(() => {
+      if (reset) { state = freshState(); ui = freshUi(); }
+      const g = GUIDE[i];
+      ui.guide = i;
+      state.role = g.role; ui.tab = g.tab; ui.newObject = false; ui.editQuestionnaire = false; ui.draftChange = null;
+      if (g.blockId) ui.blockId = g.blockId;
+      save(); render(); window.scrollTo(0, 0);
+    });
   }
 
   function renderGuide() {
@@ -1224,10 +1296,12 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
   let testTimer = null;
 
   function testStart(code) {
-    state = freshState();
-    ui = freshUi();
-    ui.test = { code, idx: 0, t0: Date.now(), results: [], open: false };
-    save(); render(); window.scrollTo(0, 0);
+    withStateWrite(() => {
+      state = freshState();
+      ui = freshUi();
+      ui.test = { code, idx: 0, t0: Date.now(), results: [], open: false };
+      save(); render(); window.scrollTo(0, 0);
+    });
   }
 
   function testNext(mark) {
@@ -1285,15 +1359,18 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
       if (a === "stop") { ui.test = null; render(); return; }
       if (a === "toggle") { ts.open = !ts.open; renderTest(); return; }
       if (a === "brigade") {
-        const o = obj();
-        const b2 = block(o, 2);
-        if (b2.status === "work" || b2.status === "returned") {
-          b2.photoList.forEach((name) => { if (!b2.photos[name]) b2.photos[name] = "demo"; });
-          b2.status = "review"; b2.reviewAt = nowIso();
-          addLog(o, `Фотоотчёт по блоку «${b2.name}» отправлен на приёмку`, "brigade");
-          save();
-        }
-        testNext(null); return;
+        withStateWrite(() => {
+          const o = obj();
+          const b2 = block(o, 2);
+          if (b2.status === "work" || b2.status === "returned") {
+            b2.photoList.forEach((name) => { if (!b2.photos[name]) b2.photos[name] = "demo"; });
+            b2.status = "review"; b2.reviewAt = nowIso();
+            addLog(o, `Фотоотчёт по блоку «${b2.name}» отправлен на приёмку`, "brigade");
+            save();
+          }
+          testNext(null);
+        });
+        return;
       }
       testNext(a);
     }));
@@ -1421,10 +1498,27 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
 
   // ---------- обработчики ----------
 
+  const WRITE_ACTIONS = new Set([
+    "subscribe", "switch-plan", "comment", "invite", "room-demo", "pick-variant", "save-estimate",
+    "approve", "confirm", "withdraw", "open-window", "close-window", "start", "demo-photo",
+    "submit-review", "accept", "pay"
+  ]);
+
   function bindView() {
     const view = document.getElementById("view");
 
-    view.querySelectorAll("[data-action]").forEach((el) => el.addEventListener("click", onAction));
+    view.querySelectorAll("[data-action]").forEach((el) => el.addEventListener("click", () => {
+      const { action, id } = el.dataset;
+      if (!WRITE_ACTIONS.has(action)) { onAction(el); return; }
+      const oid = obj().id;
+      const actor = role();
+      withStateWrite(() => {
+        if (obj().id !== oid || role() !== actor) { toast(CONFLICT_MESSAGE); return; }
+        if (action !== "confirm" && !el.isConnected) { toast(CONFLICT_MESSAGE); return; }
+        if (action === "confirm" && !obj().changes.some((c) => c.id === Number(id))) { toast(CONFLICT_MESSAGE); return; }
+        onAction(el);
+      }, action === "confirm");
+    }));
 
     const bs = document.getElementById("blockSelect");
     if (bs) bs.addEventListener("change", () => { ui.blockId = Number(bs.value); render(); });
@@ -1434,14 +1528,15 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
       if (!f) return;
       const oid = obj().id;
       const bid = ui.blockId;
+      const actor = role();
       const name = block(obj(), bid).photoList[Number(inp.dataset.photo)];
-      readPhoto(f, (dataUrl) => {
+      readPhoto(f, (dataUrl) => withStateWrite(() => {
         const b = liveBlock(oid, bid);
         if (!b || !(b.status === "work" || b.status === "returned")) { toast("Блок уже отправлен на приёмку: снимок не добавлен."); render(); return; }
         b.photos[name] = dataUrl;
-        addLog(liveObj(oid), `Добавлен снимок «${name}» по блоку «${b.name}»`);
+        addLog(liveObj(oid), `Добавлен снимок «${name}» по блоку «${b.name}»`, actor);
         save(); render();
-      });
+      }, true));
     }));
 
     view.querySelectorAll("input[data-comment]").forEach((inp) => inp.addEventListener("keydown", (ev) => {
@@ -1455,7 +1550,7 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
       rng.parentElement.style.setProperty("--cut", rng.value + "%");
     }));
 
-    view.querySelectorAll("input[data-buy]").forEach((cb) => cb.addEventListener("change", () => {
+    view.querySelectorAll("input[data-buy]").forEach((cb) => cb.addEventListener("change", () => withStateWrite(() => {
       const o = obj();
       const b = block(o, ui.blockId);
       const tpl = TEMPLATES.find((x) => x.key === b.key) || {};
@@ -1464,20 +1559,20 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
       b.bought[name] = cb.checked;
       addLog(o, `${cb.checked ? "Куплено" : "Снята отметка «куплено»"}: ${name} (блок «${b.name}»)`);
       save(); render();
-    }));
+    })));
 
     const rp = document.getElementById("roomPhotoInput");
     if (rp) rp.addEventListener("change", () => {
       const f = rp.files && rp.files[0];
       if (!f) return;
       const oid = obj().id;
-      readPhoto(f, (dataUrl) => {
+      readPhoto(f, (dataUrl) => withStateWrite(() => {
         const o = liveObj(oid);
         if (!o) { render(); return; }
         o.roomPhoto = dataUrl;
-        addLog(o, "Загружено фото комнаты для визуализации");
+        addLog(o, "Загружено фото комнаты для визуализации", "customer");
         save(); render();
-      }, 640);
+      }, true), 640);
     });
 
     const cf = document.getElementById("changeForm");
@@ -1492,15 +1587,20 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
       };
       sel.addEventListener("change", hint);
       hint();
-      cf.addEventListener("submit", onChangeSubmit);
+      cf.addEventListener("submit", (e) => {
+        e.preventDefault();
+        withStateWrite(() => { if (cf.isConnected) onChangeSubmit(cf); });
+      });
     }
 
     const qf = document.getElementById("qForm");
-    if (qf) qf.addEventListener("submit", onQuestionnaireSubmit);
+    if (qf) qf.addEventListener("submit", (e) => {
+      e.preventDefault();
+      withStateWrite(() => { if (qf.isConnected) onQuestionnaireSubmit(qf); });
+    });
   }
 
-  function onAction(e) {
-    const el = e.currentTarget;
+  function onAction(el) {
     const a = el.dataset.action;
     const o = obj();
     const id = Number(el.dataset.id);
@@ -1517,7 +1617,8 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
     if (a === "toggle") {
       const k = el.dataset.key;
       ui.open[k] = !ui.open[k];
-      render(); return;
+      const fields = readViewFields();
+      render(); restoreViewFields(fields); return;
     }
     if (a === "subscribe" || a === "switch-plan") {
       const plan = el.dataset.plan;
@@ -1541,12 +1642,14 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
       ui.generating = true; render();
       setTimeout(() => {
         ui.generating = false;
-        const cur = liveObj(o.id);
-        if (!cur) { render(); return; }
-        cur.regens = (cur.regens || 0) + 1;
-        cur.variantSet = (cur.variantSet || 1) === 1 ? 2 : 1;
-        addLog(cur, `Показаны другие варианты отделки (имитация), замен: ${cur.regens}`);
-        save(); render();
+        withStateWrite(() => {
+          const cur = liveObj(o.id);
+          if (!cur || !cur.sub || (cur.sub.plan === "base" && (cur.regens || 0) >= 1)) { render(); return; }
+          cur.regens = (cur.regens || 0) + 1;
+          cur.variantSet = (cur.variantSet || 1) === 1 ? 2 : 1;
+          addLog(cur, `Показаны другие варианты отделки (имитация), замен: ${cur.regens}`, "customer");
+          save(); render();
+        }, true);
       }, 1700);
       return;
     }
@@ -1578,8 +1681,10 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
       const link = location.href.split("#")[0].split("?")[0] + "#invite-" + o.id;
       o.invitedAt = nowIso();
       addLog(o, "Бригадиру отправлена ссылка-приглашение (имитация)");
+      save(); render();
       copyText(link).then((ok) => toast((ok ? "Ссылка-приглашение скопирована. " : "Приглашение отмечено в журнале. ")
         + "В прототипе обе роли на одном устройстве: переключитесь на «Бригадир»."));
+      return;
     }
     if (a === "room-demo") {
       o.roomPhoto = "demo";
@@ -1590,11 +1695,13 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
       ui.generating = true; render();
       setTimeout(() => {
         ui.generating = false;
-        const cur = liveObj(o.id);
-        if (!cur) { render(); return; }
-        cur.variantsReady = true;
-        addLog(cur, "По фото комнаты показаны три варианта отделки (имитация)");
-        save(); render();
+        withStateWrite(() => {
+          const cur = liveObj(o.id);
+          if (!cur || cur.variantsReady) { render(); return; }
+          cur.variantsReady = true;
+          addLog(cur, "По фото комнаты показаны три варианта отделки (имитация)", "customer");
+          save(); render();
+        }, true);
       }, 1700);
       return;
     }
@@ -1612,12 +1719,14 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
           ui.tab = "tariff"; render(); window.scrollTo(0, 0); return;
         }
         if (!fb || fb.status === "topay" || fb.status === "paid") { toast("Блок отделки уже закрыт: вариант изменить нельзя."); return; }
-        if (o.changes.some((c) => c.variant && c.status === "pending")) { toast("Карточка с вариантом уже ждёт подтверждения бригадира."); return; }
-        const prev = o.changes.filter((c) => c.variant && c.status === "confirmed").sort((x, y) => y.id - x.id)[0];
+        if (o.changes.some((c) => c.status === "pending" && changeVariant(o, c))) { toast("Карточка с вариантом уже ждёт подтверждения второй стороны."); return; }
+        const prev = o.changes.filter((c) => c.status === "confirmed" && changeVariant(o, c)).sort((x, y) => y.id - x.id)[0];
         const newId = o.changes.reduce((m, c) => Math.max(m, c.id), 0) + 1;
         const ref = variantBase(o);
         const price = v.delta - ref.delta;
         const delay = v.delay - ref.delay;
+        const error = changeLimitError(o, fb, price, delay, prev);
+        if (error) { toast(error); return; }
         o.changes.push({ id: newId, blockId: fb.id, what: `Вариант отделки «${v.name}» по визуализации: ${v.desc.toLowerCase()}`,
           price, delay, by: "customer", status: "pending", beforeStart: false,
           replaces: prev ? prev.id : null, created: nowIso(), decided: null, variant: v.key });
@@ -1626,7 +1735,7 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
       }
     }
     if (a === "save-estimate") {
-      document.querySelectorAll("input[data-plan]").forEach((i) => { block(o, i.dataset.plan).plan = Math.max(0, Number(i.value) || 0); });
+      document.querySelectorAll("input[data-plan]").forEach((i) => { block(o, i.dataset.plan).plan = Math.max(0, sumMoney([i.value])); });
       document.querySelectorAll("input[data-days]").forEach((i) => { block(o, i.dataset.days).days = Math.max(0, Math.round(Number(i.value) || 0)); });
       const t = totals(o);
       addLog(o, `Внесены цены и сроки по блокам: ${money(t.plan)}, ${t.days} дн.`);
@@ -1643,15 +1752,18 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
     }
     if (a === "reject") {
       const c = o.changes.find((x) => x.id === id);
-      if (c.by === role()) { toast("Свою карточку подтверждает вторая сторона."); return; }
+      const actor = role();
+      if (c.by === actor) { toast("Свою карточку подтверждает вторая сторона."); return; }
       askText(`Отклонить изменение №${c.id}`, "Причина отказа — её увидит вторая сторона. Можно не указывать.", "Отклонить", "", true).then((note) => {
         if (note == null) return;
-        const cur = liveObj(o.id);
-        const card = cur ? cur.changes.find((x) => x.id === id) : null;
-        if (!card || card.status !== "pending") { toast("Пока вы писали, по карточке уже принято решение."); render(); return; }
-        card.status = "rejected"; card.decided = nowIso(); card.rejectReason = note;
-        addLog(cur, `Изменение №${card.id} отклонено: в смету не входит${note ? `. Причина: ${note}` : ""}`);
-        save(); render();
+        withStateWrite(() => {
+          const cur = liveObj(o.id);
+          const card = cur ? cur.changes.find((x) => x.id === id) : null;
+          if (!card || card.status !== "pending") { toast("Пока вы писали, по карточке уже принято решение."); render(); return; }
+          card.status = "rejected"; card.decided = nowIso(); card.rejectReason = note;
+          addLog(cur, `Изменение №${card.id} отклонено: в смету не входит${note ? `. Причина: ${note}` : ""}`, actor);
+          save(); render();
+        }, true);
       });
       return;
     }
@@ -1661,11 +1773,11 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
       if (c.by === role()) { toast("Свою карточку подтверждает вторая сторона."); return; }
       if (c.status !== "pending") { toast("По этой карточке решение уже принято."); render(); return; }
       if (b.status === "topay" || b.status === "paid") { toast("Блок уже закрыт: изменение по нему не принимается."); return; }
-      if (c.replaces) {
-        const old = o.changes.find((x) => x.id === c.replaces);
-        if (!old || old.status !== "confirmed") { toast(`Карточка №${c.replaces} уже заменена другой: эту карточку можно только отклонить.`); return; }
-        old.status = "replaced";
-      }
+      const old = c.replaces ? o.changes.find((x) => x.id === c.replaces) : null;
+      if (c.replaces && (!old || old.status !== "confirmed")) { toast(`Карточка №${c.replaces} уже заменена другой: эту карточку можно только отклонить.`); return; }
+      const error = changeLimitError(o, b, c.price, c.delay, old);
+      if (error) { toast(error); return; }
+      if (old) old.status = "replaced";
       c.status = "confirmed";
       c.decided = nowIso();
       c.beforeStart = b.status === "planned";
@@ -1684,7 +1796,7 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
       ui.draftChange = { replaces: c.id, blockId: c.blockId, what: c.what, price: c.price, delay: c.delay };
       render(); window.scrollTo(0, 0); return;
     }
-    if (a === "cancel-draft") { ui.draftChange = null; }
+    if (a === "cancel-draft") { ui.draftChange = null; render(); return; }
     if (a === "open-window") {
       const b = block(o, ui.blockId);
       b.window = "open";
@@ -1734,11 +1846,13 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
       askText("Вернуть блок с замечанием", "Что нужно исправить? Замечание увидит бригадир.", "Вернуть блок",
         "Чтобы вернуть блок, напишите замечание.").then((note) => {
         if (note == null) return;
-        const cur = liveBlock(o.id, b.id);
-        if (!cur || cur.status !== "review") { toast("Пока вы писали, блок изменился: проверьте его статус."); render(); return; }
-        cur.status = "returned"; cur.returnNote = note;
-        addLog(liveObj(o.id), `Блок «${cur.name}» возвращён с замечанием: ${note}`);
-        save(); render();
+        withStateWrite(() => {
+          const cur = liveBlock(o.id, b.id);
+          if (!cur || cur.status !== "review") { toast("Пока вы писали, блок изменился: проверьте его статус."); render(); return; }
+          cur.status = "returned"; cur.returnNote = note;
+          addLog(liveObj(o.id), `Блок «${cur.name}» возвращён с замечанием: ${note}`, "customer");
+          save(); render();
+        }, true);
       });
       return;
     }
@@ -1747,23 +1861,22 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
       b.status = "paid"; b.paidAt = nowIso(); b.paidSum = blockTotal(o, b);
       addLog(o, `Блок «${b.name}» оплачен: ${money(b.paidSum)} (имитация оплаты)`);
     }
-    if (a === "edit-q") { ui.editQuestionnaire = true; }
-    if (a === "cancel-q") { ui.newObject = false; ui.editQuestionnaire = false; }
+    if (a === "edit-q") { ui.editQuestionnaire = true; render(); return; }
+    if (a === "cancel-q") { ui.newObject = false; ui.editQuestionnaire = false; render(); return; }
 
     save(); render();
   }
 
-  function onChangeSubmit(e) {
-    e.preventDefault();
+  function onChangeSubmit(f) {
     const o = obj();
-    const f = e.target;
     const d = ui.draftChange || {};
     const blockId = d.replaces ? d.blockId : Number(f.blockId.value);
     const what = f.what.value.trim();
-    const price = Number(f.price.value);
+    const price = sumMoney([f.price.value]);
     const delay = Math.round(Number(f.delay.value) || 0);
     if (!what) { toast("Опишите, что меняется."); return; }
-    if (f.price.value === "" || !isFinite(price)) { toast("Укажите цену изменения, даже если она 0 ₽."); return; }
+    if (f.price.value === "" || !Number.isFinite(price)) { toast("Укажите цену изменения, даже если она 0 ₽."); return; }
+    if (f.price.validity.stepMismatch) { toast("Укажите цену с точностью до копейки."); return; }
     const b = block(o, blockId);
     if (!b || b.status === "topay" || b.status === "paid") {
       ui.draftChange = null; render();
@@ -1776,11 +1889,10 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
     }
     const waitingFix = d.replaces ? o.changes.find((c) => c.replaces === d.replaces && c.status === "pending") : null;
     if (waitingFix) { toast(`Карточку уже исправляет карточка №${waitingFix.id}: она ждёт подтверждения.`); return; }
-    // скидка и сокращение срока не могут увести блок в минус
-    if (blockTotal(o, b) - (old ? old.price : 0) + price < 0) { toast(`Скидка больше суммы блока: сейчас по блоку ${money(blockTotal(o, b))}.`); return; }
-    if (b.days + blockDelay(o, b) - (old ? old.delay : 0) + delay < 0) { toast(`Срок блока нельзя сократить больше чем на ${b.days + blockDelay(o, b)} дн.`); return; }
+    const error = changeLimitError(o, b, price, delay, old);
+    if (error) { toast(error); return; }
     const id = o.changes.reduce((m, c) => Math.max(m, c.id), 0) + 1;
-    o.changes.push({ id, blockId, what, price, delay, by: role(), status: "pending", beforeStart: false,
+    o.changes.push({ id, blockId, what, price, delay, variant: old ? changeVariant(o, old) : null, by: role(), status: "pending", beforeStart: false,
       replaces: d.replaces || null, created: nowIso(), decided: null });
     addLog(o, `Предложено изменение №${id}${d.replaces ? ` (исправляет №${d.replaces})` : ""} по блоку «${block(o, blockId).name}»: ${what}, ${signedMoney(price)}, срок ${signedDays(delay)}`);
     ui.draftChange = null;
@@ -1788,9 +1900,7 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
     toast(`Карточка №${id} отправлена: ждёт подтверждения второй стороны.`);
   }
 
-  function onQuestionnaireSubmit(e) {
-    e.preventDefault();
-    const f = e.target;
+  function onQuestionnaireSubmit(f) {
     const q = {
       flat: f.flat.value,
       area: Number(String(f.area.value).replace(",", ".")),
@@ -1879,33 +1989,37 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
 
   // ---------- верхняя панель ----------
 
-  document.querySelectorAll(".role-btn").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll(".role-btn").forEach((b) => b.addEventListener("click", () => withStateWrite(() => {
     state.role = b.dataset.role; ui.draftChange = null; save(); render();
-  }));
+  })));
   document.querySelectorAll("#tabs button, #bottomNav button").forEach((b) => b.addEventListener("click", () => {
     ui.tab = b.dataset.tab; ui.newObject = false; ui.editQuestionnaire = false; render(); window.scrollTo(0, 0);
   }));
   document.getElementById("objectSelect").addEventListener("change", (e) => {
-    state.current = e.target.value; ui.blockId = null; ui.draftChange = null; ui.newObject = false; ui.open = {}; save(); render();
+    const id = e.target.value;
+    withStateWrite(() => {
+      state.current = id; ui.blockId = null; ui.draftChange = null; ui.newObject = false; ui.editQuestionnaire = false; ui.open = {}; save(); render();
+    });
   });
   document.getElementById("newObjectBtn").addEventListener("click", () => {
-    ui.newObject = true; ui.tab = "questionnaire";
-    if (role() !== "customer") { state.role = "customer"; save(); }
-    render();
+    const openQuestionnaire = () => { ui.newObject = true; ui.tab = "questionnaire"; render(); };
+    if (role() === "customer" || ROLE_FIXED) { openQuestionnaire(); return; }
+    withStateWrite(() => { state.role = "customer"; save(); openQuestionnaire(); });
   });
   document.getElementById("resetBtn").addEventListener("click", () => {
     askConfirm("Сбросить демо?", "Прототип вернётся к исходному демо-объекту. Созданные объекты и снимки будут удалены из этого браузера.", "Сбросить").then((yes) => {
       if (!yes) return;
-      state = freshState(); ui = freshUi();
-      save(); render(); window.scrollTo(0, 0);
+      withStateWrite(() => {
+        state = freshState(); ui = freshUi();
+        save(); render(); window.scrollTo(0, 0);
+      });
     });
   });
 
   document.getElementById("guideBtn").addEventListener("click", () => {
     askConfirm("Показать сценарий?", "Сценарий идёт на демо-объекте с начала: прототип вернётся к исходному состоянию, созданные объекты будут удалены из этого браузера.", "Начать", true).then((yes) => {
       if (!yes) return;
-      state = freshState(); ui = freshUi();
-      guideGo(0);
+      guideGo(0, true);
     });
   });
 
@@ -1918,24 +2032,53 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
     if (el.type === "checkbox" || el.type === "radio") return el.name ? base + el.name + "=" + el.value : null;
     if (el.name) return base + el.name;
     if (el.dataset.comment) return base + "comment" + el.dataset.comment;
-    if (el.dataset.plan) return base + "plan" + el.dataset.plan;
-    if (el.dataset.days) return base + "days" + el.dataset.days;
+    if (el.dataset.plan) return base + "plan:" + el.dataset.blockKey;
+    if (el.dataset.days) return base + "days:" + el.dataset.blockKey;
     return null;
   }
   function viewFields() { return Array.from(document.querySelectorAll("#view input, #view select, #view textarea")); }
 
-  window.addEventListener("storage", (e) => {
-    if (e.key !== STORAGE_KEY) return;
-    const prevId = state.current;
-    const prevLen = obj() ? obj().log.length : 0;
-    const keep = {};
+  function readViewFields() {
+    const keep = new Map();
     viewFields().forEach((el) => {
       const key = fieldKey(el);
-      if (key) keep[key] = el.type === "checkbox" || el.type === "radio" ? el.checked : el.value;
+      if (!key || el.disabled) return;
+      if (el.type === "checkbox" || el.type === "radio") {
+        if (el.checked !== el.defaultChecked) keep.set(key, el.checked);
+      } else if (el.tagName === "SELECT") {
+        const selected = Array.from(el.options).find((option) => option.defaultSelected) || el.options[0];
+        if (selected && el.value !== selected.value) keep.set(key, el.value);
+      } else if (el.value !== el.defaultValue) {
+        keep.set(key, el.value);
+      }
     });
     const active = document.activeElement && document.activeElement.closest("#view") ? document.activeElement : null;
     const focused = active && active.matches("input, select, textarea") ? fieldKey(active) : null;
     const caret = focused && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
+    return { keep, focused, caret };
+  }
+
+  function restoreViewFields({ keep, focused, caret }) {
+    viewFields().forEach((el) => {
+      const key = fieldKey(el);
+      if (!key || el.disabled) return;
+      if (keep.has(key)) {
+        const value = keep.get(key);
+        if (el.type === "checkbox" || el.type === "radio") el.checked = value;
+        else if (el.tagName !== "SELECT" || Array.from(el.options).some((option) => option.value === value)) el.value = value;
+      }
+      if (key === focused) {
+        el.focus();
+        if (caret) el.setSelectionRange(caret[0], caret[1]);
+      }
+    });
+    const sel = document.querySelector("#changeForm select[name=blockId]");
+    if (sel) sel.dispatchEvent(new Event("change"));
+  }
+
+  function syncFromStorage(notify, prevId = state.current) {
+    const prevLen = state.objects[prevId]?.log.length || 0;
+    const fields = readViewFields();
     state = load();
     const sameObject = state.current === prevId;
     if (!sameObject) {
@@ -1943,25 +2086,17 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
       ui.blockId = null; ui.draftChange = null; ui.newObject = false; ui.editQuestionnaire = false; ui.open = {};
     }
     render();
-    if (sameObject) {
-      viewFields().forEach((el) => {
-        const key = fieldKey(el);
-        if (!key || !(key in keep) || el.disabled) return;
-        if (el.type === "checkbox" || el.type === "radio") el.checked = keep[key];
-        else el.value = keep[key];
-        if (key === focused) {
-          el.focus();
-          if (caret) { try { el.setSelectionRange(caret[0], caret[1]); } catch (err) { /* у числовых полей курсор не ставится */ } }
-        }
-      });
-      const sel = document.querySelector("#changeForm select[name=blockId]");
-      if (sel) sel.dispatchEvent(new Event("change"));
-    }
+    if (sameObject) restoreViewFields(fields);
     const o = obj();
-    if (o && sameObject && o.log.length > prevLen) {
+    if (notify && o && sameObject && o.log.length > prevLen) {
       const last = o.log[o.log.length - 1];
       if (last.role !== role()) toast(`${roleName(last.role)}: ${last.text}`);
     }
+  }
+
+  window.addEventListener("storage", (e) => {
+    if (e.key !== STORAGE_KEY && e.key !== null) return;
+    if (localStorage.getItem(STORAGE_KEY) !== storedRaw) syncFromStorage(true);
   });
 
   const splitBtn = document.getElementById("splitBtn");
@@ -1994,14 +2129,13 @@ th{background:#f3f1ec;font-size:12px}.n{text-align:right;white-space:nowrap}.sum
   if (!seen && !EMBED) {
     const m = openModal(`<h3>РеКва · прототип</h3>
       <p>Сервис для заказчика, который делает ремонт с нанятой бригадой. Каждая правка получает цену и срок и подтверждается обеими сторонами до работ, а блок оплачивается после фотоотчёта.</p>
-      <p>В прототипе настоящие правила: смета по блокам, карточки изменений, приёмка и журнал. Оплата, хранение фото и AI-визуализация имитируются. Роли заказчика и бригадира переключаются вверху.</p>
+      <p>В прототипе настоящие правила: смета по блокам, карточки изменений, приёмка и журнал. Оплата и облачное хранение фото имитируются. Генерация по фото доступна через локальный сервер. Роли заказчика и бригадира переключаются вверху.</p>
       <div class="row end"><button class="ghost" data-m="self">Смотреть самому</button><button class="primary" data-m="guide">Показать сценарий</button></div>`);
     const done = () => { try { localStorage.setItem(WELCOME_KEY, "1"); } catch (e) { /* без хранилища просто покажем ещё раз */ } closeModal(); };
     m.querySelector("[data-m=self]").onclick = done;
     m.querySelector("[data-m=guide]").onclick = () => {
       done();
-      state = freshState(); ui = freshUi();
-      guideGo(0);
+      guideGo(0, true);
     };
   }
 })();

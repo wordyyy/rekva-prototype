@@ -363,6 +363,9 @@ textarea { min-height: 84px; resize: vertical; }
 }
 .modal-box h3 { font-size: 19px; }
 .modal-box p { color: var(--muted); }
+#resetDialog { border: 0; max-width: calc(100% - 32px); }
+#resetDialog:not([open]) { display: none; }
+#resetDialog::backdrop { background: rgba(20, 28, 25, .5); }
 
 /* ---------- дата окончания работ ---------- */
 
@@ -719,3 +722,13 @@ button.primary, button.ghost, button.small, .strip-btn, .role-btn { transition: 
 .fact { display: inline-block; background: var(--neutral-soft); border-radius: 8px; padding: 3px 10px; font-size: 14px; font-weight: 600; }
 .step .badge { flex: none; }
 @media (prefers-reduced-motion: reduce) { .tgl-ico svg { transition: none; } }
+
+.room-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 16px;
+}
+
+.room-comparison figure { margin: 0; }
+.room-comparison figcaption { margin-bottom: 6px; }
+.room-comparison img { display: block; width: 100%; height: auto; border-radius: var(--radius); }

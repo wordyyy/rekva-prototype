@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>РеКва · Визуализация комнаты</title>
+  <link rel="icon" href="rekva-logo.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="room.js" defer></script>
+</head>
+<body>
+  <header class="app-head">
+    <div class="app-head-in head-row">
+      <div class="brand">
+        <img src="rekva-logo.png" alt="" width="34" height="34">
+        <strong>РеКва</strong>
+      </div>
+      <a href="index.html" id="backToRepair">Вернуться к ремонту</a>
+    </div>
+  </header>
+  <main>
+    <section class="card">
+      <h1>Обставить комнату по фото</h1>
+      <p>Загрузите JPG или PNG до 10 МиБ. Фото и пожелания отправятся в Hugging Face для генерации.</p>
+      <form id="roomForm">
+        <div class="field">
+          <label for="photo">Фото комнаты</label>
+          <input id="photo" type="file" accept="image/jpeg,image/png" required>
+        </div>
+        <div class="fields-2">
+          <div class="field">
+            <label for="roomType">Тип комнаты</label>
+            <select id="roomType" name="room_type">
+              <option value="living room">Гостиная</option>
+              <option value="bedroom">Спальня</option>
+              <option value="kitchen">Кухня</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="style">Стиль</label>
+            <select id="style" name="style">
+              <option value="warm Scandinavian">Скандинавский</option>
+              <option value="postmodern">Постмодерн</option>
+              <option value="modern minimalist">Минимализм</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="furniture">Какую мебель добавить</label>
+          <textarea id="furniture" name="furniture" rows="2" maxlength="400" placeholder="Например, кровать, две тумбы и торшер" required></textarea>
+        </div>
+        <button type="submit" class="primary">Показать вариант</button>
+      </form>
+      <p id="generationStatus" role="status" aria-live="polite"></p>
+    </section>
+    <section class="card" id="comparison" hidden>
+      <h2>До и после</h2>
+      <div class="room-comparison">
+        <figure><figcaption>Исходное фото</figcaption><img id="original" alt="Исходная комната"></figure>
+        <figure id="editedPreview" hidden><figcaption>Вариант от ИИ</figcaption><img id="edited" alt="Комната с мебелью"></figure>
+      </div>
+      <p><a id="download" download="rekva-room.png" hidden>Скачать PNG</a></p>
+    </section>
+  </main>
+</body>
+</html>
